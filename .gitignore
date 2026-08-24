@@ -24,9 +24,13 @@ env/
 data/*.gpkg
 data/*.cache.json
 data.gpkg
+*.gpkg.large
 *.gpkg-shm
 *.gpkg-wal
 !data/.gitkeep
+
+# --- Accidental repo-root artifacts (never intentional) ---
+.git.zip
 
 # --- Tuning / regression baselines (may contain real address data) ---
 data/sample_pairs.json

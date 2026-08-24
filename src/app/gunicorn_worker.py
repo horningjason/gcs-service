@@ -89,8 +89,11 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 
+from gunicorn.arbiter import Arbiter
 from i3_fe_core.security.tls import make_server_ssl_context
+from uvicorn.server import Server
 from uvicorn.workers import UvicornWorker
 
 from src.core_components import build_tls_settings
@@ -126,24 +129,39 @@ class GcsUvicornWorker(UvicornWorker):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
 
+        # Only build the context here — do NOT touch self.config. self.config.app
+        # is None until _serve() sets it from self.wsgi; calling config.load()
+        # at this point would resolve loaded_app against None and leave it
+        # permanently poisoned once the real app is later assigned. See
+        # _serve() below for where injection actually happens.
         tls_settings = build_tls_settings()
-        gunicorn_mode = _CERT_OPTIONAL_FALLBACK
-        ssl_context = make_server_ssl_context(tls_settings, gunicorn_mode=gunicorn_mode)
-        if ssl_context is None:
-            return
-
-        # Config.load() only rebuilds .ssl from gunicorn's forwarded ssl_*
-        # kwargs when ssl_certfile is set (see main.py's docstring for the
-        # same mechanism). Nothing set those kwargs here — gunicorn.conf.py
-        # deliberately leaves certfile/keyfile/cert_reqs/ca_certs unset — so
-        # .load() will not touch .ssl, but it must still run once before
-        # Server._serve() checks `if not config.loaded`, or this override
-        # would apply to a not-yet-loaded Config and be silently lost.
-        self.config.load()
-        self.config.ssl = ssl_context
-        _log.info(
-            "GcsUvicornWorker: injected i3_fe_core TLS context "
-            "(gunicorn_mode=%s, verify_mode=%s)",
-            gunicorn_mode,
-            ssl_context.verify_mode,
+        self._gcs_gunicorn_mode = _CERT_OPTIONAL_FALLBACK
+        self._gcs_ssl_context = make_server_ssl_context(
+            tls_settings, gunicorn_mode=self._gcs_gunicorn_mode
         )
+
+    async def _serve(self) -> None:
+        """Mirrors uvicorn.workers.UvicornWorker._serve() (set self.config.app,
+        construct Server, install the SIGQUIT handler, serve, check
+        server.started), with the TLS context injected in the one spot in the
+        worker lifecycle where that's safe: after self.config.app is set to
+        the real application and before Server(...) is constructed, so
+        config.load() (called by Server._serve() itself, `if not
+        config.loaded`) resolves the real app rather than None.
+        """
+        self.config.app = self.wsgi
+        if not self.config.loaded:
+            self.config.load()
+        if self._gcs_ssl_context is not None:
+            self.config.ssl = self._gcs_ssl_context
+            _log.info(
+                "GcsUvicornWorker: injected i3_fe_core TLS context "
+                "(gunicorn_mode=%s, verify_mode=%s)",
+                self._gcs_gunicorn_mode,
+                self._gcs_ssl_context.verify_mode,
+            )
+        server = Server(config=self.config)
+        self._install_sigquit_handler()
+        await server.serve(sockets=self.sockets)
+        if not server.started:
+            sys.exit(Arbiter.WORKER_BOOT_ERROR)
