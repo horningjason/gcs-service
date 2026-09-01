@@ -20,10 +20,10 @@ from typing import Optional
 
 from lxml import etree
 
-from i3_fe_core.runtime.worker import SingleWorkerContext, WorkerContext
 from i3_fe_core.state.store import ElementState, ServiceState
 
 from src import runtime_state
+from src.app import leader
 from src.discrepancy.discrepancy_report import GISProblem, ProblemSeverity, file_gis_dr
 from src.engine import scoring
 from src.engine import scoring_registry
@@ -36,14 +36,17 @@ log = logging.getLogger(__name__)
 # path (spec §4.1). None means schema validation is unavailable.
 _schema: Optional[etree.XMLSchema] = None
 
-# Leader gate for process singletons. SingleWorkerContext always reports
-# leader; swap for a cross-process implementation when GCS_WORKERS > 1 needs
-# real election (i3-fe-core README design rule 4).
-_worker: WorkerContext = SingleWorkerContext()
+# Leader gate for process singletons. The election itself lives in
+# src/app/leader.py — a real cross-process flock(), no longer core's
+# always-true SingleWorkerContext (i3-fe-core README design rule 4). It is a
+# separate module rather than more state here so core_components.py can import
+# the predicate without importing this module's GIS/scoring/discrepancy graph,
+# which would be an import cycle: server.py builds core components at import
+# time and this module reads runtime_state's notifiers.
 
 # The SIP wire adapter (src/notify/sip_notifier.py), when maybe_start_sip()
-# starts it. Kept as a module reference — same reason _schema and _worker
-# above live here rather than on app.state: lifespan_startup()/_shutdown()
+# starts it. Kept as a module reference — same reason _schema above lives
+# here rather than on app.state: lifespan_startup()/_shutdown()
 # are called from src/server.py's _lifespan() without the app object, so
 # there is no app.state to hang this off (unlike lvf-service's server.py,
 # which keeps the equivalent reference on app.state.sip_notifier).
@@ -113,7 +116,11 @@ def validate_config() -> None:
 
 
 def is_leader() -> bool:
-    return _worker.is_leader()
+    """Re-exported from src/app/leader.py so this module's own gates and the
+    call sites that already import it keep one name for the question. Always
+    call it — never cache the answer — since the election runs during
+    lifespan_startup() and reports False before that."""
+    return leader.is_leader()
 
 
 def maybe_start_sip() -> None:
@@ -295,8 +302,20 @@ async def lifespan_startup() -> None:
 
     runtime_state._event_loop = asyncio.get_running_loop()
 
-    if is_leader():
-        log.info("Worker %s is the GCS leader", _worker.worker_id())
+    # Contend for leadership before anything consults the gate. This is the
+    # one call site: leader.is_leader() reports False until it runs, so every
+    # leader-gated singleton below (and the GoingDown announcement in
+    # lifespan_shutdown()) depends on it having happened first. Placed ahead of
+    # the missing-GeoPackage early return, since a degraded worker still needs
+    # to know whether it owns the SIP listener and the state LogEvents.
+    if leader.acquire_leadership():
+        log.info("Worker %s is the GCS leader", leader.worker_id())
+    else:
+        log.info(
+            "Worker %s is a non-leader — another worker runs the SIP notifier "
+            "and emits the state-change LogEvents",
+            leader.worker_id(),
+        )
 
     gpkg_path = os.environ.get("GCS_GPKG_PATH", "")
     gpkg_exists = bool(gpkg_path) and os.path.exists(gpkg_path)
@@ -356,8 +375,39 @@ async def lifespan_shutdown() -> None:
     and core's cleanup loop keep the event loop alive past gunicorn's
     graceful_timeout. LVF's equivalent additionally cancels LoST-Sync retry
     tasks, which have no GCS analogue (decision 4).
+
+    Before that teardown, the leader announces GoingDown (i3 §2.4.1/§2.4.2,
+    spec §A.4/§A.5). Order matters in both directions: the announcement has to
+    precede _sip_notifier.stop(), because stop() closes the very transport the
+    NOTIFY travels over, and it has to be immediate=True, because core's RFC
+    6446 rate filter would otherwise merely schedule the dispatch via
+    loop.call_later — and the loop stops before that timer fires, which is
+    exactly the case a busy element hits on shutdown and it fails silently.
+
+    Leader-gated for the same reason the §4.12.3 state LogEvents are (see
+    core_components.build_core_components): every worker holds its own
+    StateStore and would otherwise announce the same element-wide transition
+    once per worker. On a non-leader there is also nothing to announce over —
+    maybe_start_sip() only binds the listener on the leader.
+
+    Each half is guarded independently: the element and service announcements
+    are separate statements about separate things, and a notifier raising must
+    not strand the SIP teardown that lets the worker exit inside gunicorn's
+    graceful_timeout.
     """
     global _sip_notifier
+    if is_leader():
+        for label, notifier, going_down in (
+            ("element", runtime_state.element_notifier, ElementState.GOING_DOWN),
+            ("service", runtime_state.service_notifier, ServiceState.GOING_DOWN),
+        ):
+            if notifier is None:
+                continue
+            try:
+                notifier.set_state(going_down, "graceful shutdown", immediate=True)
+            except Exception as exc:
+                log.warning("Shutdown: %s GoingDown notification raised: %s", label, exc)
+
     if _sip_notifier is not None:
         try:
             await _sip_notifier.stop()

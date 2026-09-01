@@ -47,6 +47,8 @@ from i3_fe_core.state.service_state import ServiceStateNotifier
 from i3_fe_core.state.store import InProcessStateStore, StateStore
 from i3_fe_core.time.ntp import NtpClient
 
+from src.app import leader
+
 _TLS_MODES = {"disabled": TLSMode.OFF, "tls": TLSMode.TLS, "mtls": TLSMode.MTLS}
 
 
@@ -179,11 +181,27 @@ def build_core_components() -> CoreComponents:
         http_client=_outbound_http,
     )
 
+    # Leader gate for the §4.12.3 state-change LogEvents (core >= 0.4.2).
+    # In a multi-worker deployment (GCS_WORKERS > 1) every worker holds its own
+    # InProcessStateStore and transitions it independently — a GIS reload, a
+    # startup, a shutdown — so without this the SAME element-wide transition is
+    # logged, and POSTed to GCS_LOGGING_SERVICE_URI, once per worker.
+    #
+    # The gate covers the LogEvent ONLY. Core still fans the NOTIFY body out to
+    # every local subscriber in every worker, which is what src/notify/'s
+    # SipWireAdapter depends on; suppressing the callbacks alongside the
+    # LogEvent would silence state notification rather than de-duplicate it.
+    #
+    # Passed as the module-level function, never as its result:
+    # build_core_components() runs at src/server.py import time, long before
+    # lifecycle.lifespan_startup() calls leader.acquire_leadership(), and the
+    # answer is False until it does. See src/app/leader.py's docstring.
     element_notifier = ElementStateNotifier(
         identity,
         state_store,
         min_notify_interval=1.0,
         logging_client=logging_client,
+        is_leader=leader.is_leader,
     )
 
     service_domain = os.environ.get("GCS_SERVICE_DOMAIN", identity.element_id)
@@ -200,6 +218,7 @@ def build_core_components() -> CoreComponents:
         # when a service does not maintain one.
         supports_security_posture=False,
         logging_client=logging_client,
+        is_leader=leader.is_leader,
     )
 
     _dr_http: httpx.AsyncClient | None = None

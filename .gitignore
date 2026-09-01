@@ -29,6 +29,10 @@ data.gpkg
 *.gpkg-wal
 !data/.gitkeep
 
+# Leader-election lock file (src/app/leader.py) — created beside the
+# GeoPackage, per-host runtime state, never versioned.
+.gcs_leader.lock
+
 # --- Accidental repo-root artifacts (never intentional) ---
 .git.zip
 

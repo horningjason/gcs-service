@@ -1,6 +1,9 @@
-# i3 shared core (pinned to GitHub tag) — same pin LVF currently carries.
+# i3 shared core (pinned to GitHub tag).
 # Bump the tag and re-pin deliberately; see CLAUDE.md.
-i3-fe-core @ git+https://github.com/horningjason/i3-fe-core.git@v0.4.0
+# v0.4.2 is required, not optional: ElementStateNotifier/ServiceStateNotifier
+# gained the `is_leader=` LogEvent gate and set_state(immediate=True) there,
+# and src/core_components.py and src/app/lifecycle.py both use them.
+i3-fe-core @ git+https://github.com/horningjason/i3-fe-core.git@v0.4.2
 
 # Core service
 fastapi==0.136.1

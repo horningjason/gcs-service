@@ -91,7 +91,8 @@ src/
   core_components.py i3-fe-core component container, hung on app.state
   api/               HTTP routes, request admission, XML/JSON wire format
   app/               startup/lifecycle: schema loading, GIS load, scorer
-                     registration, SIP start; plus the TLS-aware gunicorn worker
+                     registration, SIP start, leader election; plus the
+                     TLS-aware gunicorn worker
   engine/            shared element model, geometry, scoring
   geocode/           forward: candidate identification, position derivation
   reverse/           reverse: origin admission, nearest-feature search, civic derivation
@@ -269,7 +270,7 @@ unconditionally and awaits it directly, which is right for MCS's
 single-process-only deployment but not for the GCS's gunicorn multi-worker
 one. `core_components.py`'s `sip_notifier` field stays `None` regardless —
 the adapter reference lives on `lifecycle.py`'s own module state (mirroring
-`_schema`/`_worker` there), because `lifespan_startup()`/`_shutdown()` are
+`_schema` there), because `lifespan_startup()`/`_shutdown()` are
 called without the `app` object to hang it off; lvf-service's identically
 named field is equally never populated, for the same underlying reason (its
 reference lives on `app.state` directly instead).
@@ -280,6 +281,27 @@ mcs-service. It is core's Contact-URI allowlist guarding against NOTIFY
 redirection/amplification; leaving it unset means only `authorize_subscriber`
 (the `GCS_SIP_ALLOWED_SUBSCRIBERS` check) stands between an accepted SUBSCRIBE
 and the NOTIFY target it names — worth a follow-up decision, not a silent gap.
+
+**Leader election is real, and lives in `src/app/leader.py`.** It was not until
+recently: `lifecycle.py` hung its gate on core's `SingleWorkerContext`,
+whose `is_leader()` is a hard `return True`, so every leader-gated singleton in
+the service — the SIP listener, the §4.12.3 state LogEvents, the shutdown
+GoingDown announcement — read as gated while gating nothing the moment
+`GCS_WORKERS > 1`. `FileLockWorkerContext` replaces it with the same
+mechanism lvf-service uses (`src/federation/coverage.py`'s
+`_acquire_leadership()`): a non-blocking exclusive `flock()` on
+`.gcs_leader.lock` beside the GeoPackage, the descriptor held for process
+lifetime, graceful always-leader fallback where `fcntl` is absent. It is a
+module of its own rather than more `lifecycle.py` state so `core_components.py`
+can import the predicate without pulling in the GIS/scoring/discrepancy graph —
+that would be an import cycle. `lifecycle.lifespan_startup()` is the single
+call site of `acquire_leadership()`; everything else reads
+`leader.is_leader` **as a callable**, never as a captured bool, because
+`build_core_components()` runs at import time and the election reports False
+until startup elects. Requires core >= v0.4.2 for the notifiers' `is_leader=`
+argument and `set_state(immediate=True)`. `tests/conformance/test_leader_gate.py`
+drives a real second process against the real lock; those cases skip on
+Windows, where `fcntl` does not exist.
 
 `logging_client` is wired (`runtime_state.logging_client`, passed into
 `SipWireAdapter.__init__`'s `SipNotifier(...)` construction, same as every
