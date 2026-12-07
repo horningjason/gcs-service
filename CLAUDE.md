@@ -143,8 +143,8 @@ trusting a number written here, which rots by design as decisions land.
 
 `tests/conformance/` is the bulk of it. It injects trivial scorers
 (`tests/conformance/scoring_stubs.py`) and a two-record in-memory GIS fixture
-(monkeypatched onto `provisioning._ssap` / `._rcl` in the tests that need it,
-e.g. `test_conversion_http.py`) on purpose, to isolate wire/admission/assembly
+(installed as `provisioning._snapshot` via `provisioning.build_snapshot()` in
+the tests that need it, e.g. `test_conversion_http.py`) on purpose, to isolate wire/admission/assembly
 logic from §6.5/§10.6's withheld formula.
 
 `tests/security/` is the other one: live TLS/mTLS handshake verification
@@ -246,10 +246,23 @@ produce: `GeneralProvisioning` (GIS load/reload failure,
 `src/app/lifecycle.py`), `OmittedField` (`DataQualityFlag.NGUID_MISSING`),
 and `BadGeometry` (`DataQualityFlag.NO_GEOMETRY` and
 `DataQualityFlag.MULTIPART_SEGMENT`). Filing happens at the call sites that
-consume a `GisRecord` — `src/geocode/candidates.py` and
-`src/reverse/search.py` — never inside `GisRecord.from_record()` itself,
-which only records what it observed (`src/engine/models.py`). Silent no-op
-until `GCS_DR_ENDPOINT` is configured; see `.env.example`.
+consume a `GisRecord` — `src/geocode/candidates.py` (scored survivors),
+`src/reverse/search.py` (hits only), and, since decision 125, once per GIS
+load on the leader (`src/app/lifecycle.py::file_load_time_data_quality_reports`),
+the only site that sees records no request can reach — never inside
+`GisRecord.from_record()` itself, which only records what it observed
+(`src/engine/models.py`). Silent no-op until `GCS_DR_ENDPOINT` is configured;
+see `.env.example`.
+
+**The reverse search reads a spatial index, not the layer lists** (decision
+125). `src/gis/spatial_index.py`'s `ReverseIndex` is an STRtree built once per
+load; its degree box is derived as a provable superset of the geodesic radius
+(§10.2's sanctioned pre-filter), so answers are unchanged. It lives inside
+`provisioning.py`'s `GisSnapshot`, published in one assignment — a caller
+reading more than one layer, or a layer plus the index, calls
+`provisioning.snapshot()` once rather than `ssap_records()`/`rcl_records()`
+separately. Tests install data with
+`monkeypatch.setattr(provisioning, "_snapshot", provisioning.build_snapshot(ssap, rcl))`.
 
 `src/notify/` is no longer a stub either. `src/notify/sip_notifier.py`'s
 `SipWireAdapter` is ported from `lvf-service/src/notify/sip_notifier.py` (the

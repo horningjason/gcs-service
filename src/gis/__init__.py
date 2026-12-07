@@ -23,12 +23,14 @@ Required for the GCS.
                       a tuned value. tools/field_stats_report.py prints the
                       same measurement standalone.
 
-    spatial_index.py  NOT YET WRITTEN. Degree-space bounding-box pre-filter
+    spatial_index.py  WRITTEN (decision 125). Degree-space R-tree pre-filter
                       ahead of exact geodesic distance computation. Spec §10.2
                       sanctions this explicitly as an implementation
                       optimisation — data stays in EPSG:4326 and coordinates
                       serialise as degrees, but a configured radius is never a
-                      degree value.
+                      degree value. The box is derived as a provable superset
+                      of the radius, so the reverse answer is unchanged; built
+                      once per load into provisioning.py's GisSnapshot.
 
 Where the specification turns out to be silent or self-contradictory on
 something this layer needs, the question goes into the spec's own Appendix C.4

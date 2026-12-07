@@ -24,8 +24,16 @@ from src.reverse import origin as shapes
 from src.reverse import search
 from src.reverse.search import Hit
 from src.gis.records import RCLRecord, SSAPRecord
+from src.gis.spatial_index import ReverseIndex
 
 SEGMENT = "LINESTRING (-100.800 46.810, -100.780 46.810)"
+
+
+def _search(origin, *, ssap=(), rcl=(), radius_m):
+    """search.search over an index built from plain records, as provisioning
+    builds one at load (decision 125)."""
+    return search.search(
+        origin, index=ReverseIndex.build(list(ssap), list(rcl)), radius_m=radius_m)
 
 
 def flat(origin, hit):
@@ -216,18 +224,18 @@ def test_candidates_beyond_the_radius_are_not_returned():
     reverse-geocodes to whatever unfortunate address is nearest, and returns
     200 while doing it."""
     far = _ssap(1, lon=-101.50, lat=46.81)
-    hits = search.search(shapes.Point(-100.79, 46.81).origin(),
+    hits = _search(shapes.Point(-100.79, 46.81).origin(),
                          ssap=[far], rcl=[], radius_m=250.0)
     assert hits == []
 
 
 def test_an_empty_result_is_how_468_is_reached():
-    assert search.search(shapes.Point(0.0, 0.0).origin(),
+    assert _search(shapes.Point(0.0, 0.0).origin(),
                          ssap=[], rcl=[], radius_m=250.0) == []
 
 
 def test_both_layers_are_searched_in_one_pass():
-    hits = search.search(
+    hits = _search(
         shapes.Point(-100.790, 46.8102).origin(),
         ssap=[_ssap(1, lon=-100.790, lat=46.8105)],
         rcl=[_rcl(2, FromAddr_L=100, ToAddr_L=200, Parity_L="E")],
@@ -240,7 +248,7 @@ def test_distance_is_measured_to_the_centerline_as_it_exists():
     """§10.5, decision 42 — no synthetic half-carriageway adjustment. The
     documented bias in favour of address points is the price, and the raw
     distance travelling on the enhanced interface is the disclosure."""
-    hits = search.search(
+    hits = _search(
         shapes.Point(-100.790, 46.8110).origin(),
         ssap=[], rcl=[_rcl(1, FromAddr_L=100, ToAddr_L=200, Parity_L="E")],
         radius_m=250.0,
@@ -252,7 +260,7 @@ def test_distance_is_measured_to_the_centerline_as_it_exists():
 def test_an_unlocatable_record_is_not_a_candidate():
     """Decision 55 — no usable geometry means no position, and the attribute
     columns are not read to repair it."""
-    hits = search.search(
+    hits = _search(
         shapes.Point(-100.79, 46.81).origin(),
         ssap=[_ssap(1, geometry_wkt=None, Longitude=-100.79, Latitude=46.81)],
         rcl=[], radius_m=250.0,
@@ -262,7 +270,7 @@ def test_an_unlocatable_record_is_not_a_candidate():
 
 def test_a_multipart_segment_is_not_a_candidate():
     """Decision 53 — no defined traversal order, so §11.2 could not invert it."""
-    hits = search.search(
+    hits = _search(
         shapes.Point(-100.79, 46.81).origin(),
         ssap=[],
         rcl=[_rcl(1, geometry_wkt=(
@@ -299,7 +307,7 @@ def test_the_scorer_does_not_disturb_the_ordering():
 
 
 def test_the_score_breakdown_travels():
-    hits = search.search(
+    hits = _search(
         shapes.Circle(-100.790, 46.8102, 250.0).origin(),
         ssap=[_ssap(1, lon=-100.790, lat=46.8105)], rcl=[], radius_m=250.0)
 
@@ -314,7 +322,7 @@ def test_the_score_breakdown_travels():
 def test_confidence_still_derives_from_the_tier_ceiling():
     """§10.6 — the three-field model carries over unchanged in shape; only the
     matchScore slot is refilled."""
-    hits = search.search(
+    hits = _search(
         shapes.Point(-100.790, 46.8102).origin(),
         ssap=[_ssap(1, lon=-100.790, lat=46.8105)], rcl=[], radius_m=250.0)
     scored = search.to_candidates(
@@ -326,7 +334,7 @@ def test_confidence_still_derives_from_the_tier_ceiling():
 
 def test_a_null_nguid_record_is_flagged_ineligible_for_tie_breaking():
     """R3 — reported via the discrepancy path, never given a local surrogate."""
-    hits = search.search(
+    hits = _search(
         shapes.Point(-100.790, 46.8102).origin(),
         ssap=[_ssap(1, lon=-100.790, lat=46.8105, NGUID=None)],
         rcl=[], radius_m=250.0)
@@ -335,22 +343,27 @@ def test_a_null_nguid_record_is_flagged_ineligible_for_tie_breaking():
 
 
 # ---------------------------------------------------------------------------
-# Decision 99 — filing DataQualityFlag conditions against the SI
+# Decision 99, as amended by decision 125 — per-request filing scope
 # ---------------------------------------------------------------------------
-# ssap_hits()/rcl_hits() are where a GisRecord's flags are turned into a
-# filed report — never GisRecord.from_record() itself (see
-# tests/conformance/test_models.py's
-# test_detection_does_not_file_a_discrepancy_report). fire_gis_dr is patched
-# out here: what these tests own is that the right problem token fires for
-# the right condition, not src/discrepancy/discrepancy_report.py's own
-# submission behaviour, which tests/conformance/test_discrepancy_report.py
-# covers directly.
+# ssap_hits()/rcl_hits() turn a HIT's flags into a filed report — never
+# GisRecord.from_record() itself (see tests/conformance/test_models.py's
+# test_detection_does_not_file_a_discrepancy_report). Since decision 125 they
+# file only for records the request actually returned: unsearchable records
+# (no geometry, multi-part) are filed once per load instead, which
+# tests/conformance/test_spatial_index.py covers. fire_gis_dr is patched out:
+# what these tests own is which condition fires where, not
+# src/discrepancy/discrepancy_report.py's submission behaviour, which
+# tests/conformance/test_discrepancy_report.py covers directly.
 
 def _patched_fire(monkeypatch):
     calls = []
     monkeypatch.setattr(search, "fire_gis_dr",
                          lambda *a, **kw: calls.append((a, kw)))
     return calls
+
+
+def _index(ssap=(), rcl=()):
+    return ReverseIndex.build(list(ssap), list(rcl))
 
 
 def test_ngid_missing_ssap_hit_files_an_omitted_field_report(monkeypatch):
@@ -361,7 +374,7 @@ def test_ngid_missing_ssap_hit_files_an_omitted_field_report(monkeypatch):
 
     search.ssap_hits(
         shapes.Point(-100.790, 46.8102).origin(),
-        [_ssap(1, lon=-100.790, lat=46.8105, NGUID=None)],
+        _index(ssap=[_ssap(1, lon=-100.790, lat=46.8105, NGUID=None)]),
         radius_m=250.0)
 
     assert len(calls) == 1
@@ -372,18 +385,32 @@ def test_ngid_missing_ssap_hit_files_an_omitted_field_report(monkeypatch):
         "GCS_SSAP_LAYER", "SiteStructureAddressPoint")
 
 
-def test_no_geometry_ssap_hit_files_a_bad_geometry_report(monkeypatch):
+def test_an_ngid_missing_record_outside_the_radius_files_nothing_per_request(monkeypatch):
+    """Decision 125 — a request files for what it used. The record is still
+    reported, once, by the load-time pass; filing it on every request that
+    happened to be anywhere in the state is what decision 125 removed."""
     calls = _patched_fire(monkeypatch)
 
     search.ssap_hits(
         shapes.Point(-100.790, 46.8102).origin(),
-        [_ssap(1, lon=-100.790, lat=46.8105, geometry_wkt=None)],
+        _index(ssap=[_ssap(1, lon=-101.50, lat=46.81, NGUID=None)]),
         radius_m=250.0)
 
-    assert len(calls) == 1
-    args, kwargs = calls[0]
-    assert args == (search.GISProblem.BadGeometry, search.ProblemSeverity.Moderate)
-    assert kwargs["detail"] == "no usable geometry"
+    assert calls == []
+
+
+def test_a_no_geometry_record_files_nothing_per_request(monkeypatch):
+    """Decision 125 — a record with no geometry is not in the index, so no
+    request can reach it. It is filed at load instead
+    (test_spatial_index.py), which is the only place that sees it."""
+    calls = _patched_fire(monkeypatch)
+
+    search.ssap_hits(
+        shapes.Point(-100.790, 46.8102).origin(),
+        _index(ssap=[_ssap(1, lon=-100.790, lat=46.8105, geometry_wkt=None)]),
+        radius_m=250.0)
+
+    assert calls == []
 
 
 def test_a_clean_ssap_hit_files_no_discrepancy_report(monkeypatch):
@@ -392,7 +419,7 @@ def test_a_clean_ssap_hit_files_no_discrepancy_report(monkeypatch):
 
     search.ssap_hits(
         shapes.Point(-100.790, 46.8102).origin(),
-        [_ssap(1, lon=-100.790, lat=46.8105)],
+        _index(ssap=[_ssap(1, lon=-100.790, lat=46.8105)]),
         radius_m=250.0)
 
     assert calls == []
@@ -403,7 +430,7 @@ def test_ngid_missing_rcl_hit_files_an_omitted_field_report(monkeypatch):
 
     search.rcl_hits(
         shapes.Point(-100.790, 46.8102).origin(),
-        [_rcl(1, NGUID=None)],
+        _index(rcl=[_rcl(1, NGUID=None)]),
         radius_m=250.0)
 
     assert len(calls) == 1
@@ -412,21 +439,17 @@ def test_ngid_missing_rcl_hit_files_an_omitted_field_report(monkeypatch):
     assert kwargs["layer_ids"] == os.environ.get("GCS_RCL_LAYER", "RoadCenterLine")
 
 
-def test_multipart_rcl_hit_files_a_bad_geometry_report(monkeypatch):
-    """Decision 53 — same condition test_multipart_geometry_is_carried_not_
-    discarded (test_models.py) exercises at the engine-model layer, now
-    asserted at the search call site that turns the flag into a report."""
+def test_a_multipart_segment_files_nothing_per_request(monkeypatch):
+    """Decision 53's condition, which decision 125 moved to the load-time
+    pass along with no-geometry: the segment is not searchable, so it is not
+    in the index and no request reaches it."""
     calls = _patched_fire(monkeypatch)
 
     search.rcl_hits(
         shapes.Point(-100.790, 46.8102).origin(),
-        [_rcl(1, geometry_wkt=(
+        _index(rcl=[_rcl(1, geometry_wkt=(
             "MULTILINESTRING ((-100.80 46.81, -100.79 46.81),"
-            " (-100.78 46.81, -100.77 46.81))"))],
+            " (-100.78 46.81, -100.77 46.81))"))]),
         radius_m=250.0)
 
-    problems = [args[0] for args, kwargs in calls]
-    assert search.GISProblem.BadGeometry in problems
-    details = [kwargs["detail"] for args, kwargs in calls
-               if args[0] is search.GISProblem.BadGeometry]
-    assert any("multi-part" in d for d in details)
+    assert calls == []

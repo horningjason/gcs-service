@@ -30,8 +30,12 @@ The engine's DataQualityFlag set in src/engine/models.py stays the filing
 vocabulary, exactly as that module's own docstring says. Detection stays
 there too — GisRecord.from_record() only records what it observed and files
 nothing itself. Filing happens at the call sites that consume the resulting
-GisRecord: candidate identification (src/geocode/candidates.py) and
-nearest-feature search (src/reverse/search.py).
+GisRecord: candidate identification (src/geocode/candidates.py), for scored
+survivors; nearest-feature search (src/reverse/search.py), for hits only; and,
+since decision 125, once per GIS load on the leader
+(src/app/lifecycle.py::file_load_time_data_quality_reports), which is the only
+site that sees records no request can reach — those with no geometry above
+all.
 """
 
 from __future__ import annotations

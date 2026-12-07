@@ -24,8 +24,14 @@ from i3_fe_core.state.store import ElementState, ServiceState
 
 from src import runtime_state
 from src.app import leader
-from src.discrepancy.discrepancy_report import GISProblem, ProblemSeverity, file_gis_dr
+from src.discrepancy.discrepancy_report import (
+    GISProblem,
+    ProblemSeverity,
+    file_gis_dr,
+    fire_gis_dr,
+)
 from src.engine import scoring
+from src.engine.models import DataQualityFlag
 from src.engine import scoring_registry
 from src.gis import provisioning as gis_provisioning
 from src.observability import metrics as _metrics
@@ -207,6 +213,55 @@ def _register_scorers() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Load-time data-quality filing (decision 99 as amended by decision 125)
+# ---------------------------------------------------------------------------
+
+def file_load_time_data_quality_reports() -> None:
+    """File every DataQualityFlag condition in the current snapshot, once.
+
+    Called after each successful (re)load, on the leader only. Every worker
+    loads the same GeoPackage, so a non-leader filing too would multiply each
+    report by GCS_WORKERS for no new information.
+
+    Decision 125 moved this here from the request path. src/reverse/search.py
+    used to file every flagged record in the deployment on every reverse
+    request — it visited every record, so it filed every record — and once
+    the search reads a spatial index it can no longer see records outside the
+    radius at all, nor any record with no geometry, which has nowhere to sit
+    in a spatial index. Filing at load is the one place that does see them
+    all, exactly once per dataset version. Per-request filing survives only
+    where a request actually uses a defective record: an NGUID_MISSING hit
+    on the reverse side, and the forward side's survivors
+    (src/geocode/candidates.py), both unchanged in kind.
+
+    Report content — problem token, severity, detail text, layer — is the
+    same as the per-request call sites have always filed, so a receiving SI
+    sees no new vocabulary, only a different cadence.
+    """
+    if not is_leader():
+        return
+    layer_names = {
+        "SSAP": os.environ.get("GCS_SSAP_LAYER", "SiteStructureAddressPoint"),
+        "RCL": os.environ.get("GCS_RCL_LAYER", "RoadCenterLine"),
+    }
+    flagged = gis_provisioning.snapshot().index.flagged
+    for layer, record in flagged:
+        layer_ids = layer_names[layer]
+        if record.has_flag(DataQualityFlag.NGUID_MISSING):
+            fire_gis_dr(GISProblem.OmittedField, ProblemSeverity.Minor,
+                        detail="NGUID", layer_ids=layer_ids)
+        if record.has_flag(DataQualityFlag.NO_GEOMETRY):
+            fire_gis_dr(GISProblem.BadGeometry, ProblemSeverity.Moderate,
+                        detail="no usable geometry", layer_ids=layer_ids)
+        if record.has_flag(DataQualityFlag.MULTIPART_SEGMENT):
+            fire_gis_dr(GISProblem.BadGeometry, ProblemSeverity.Moderate,
+                        detail="multi-part segment: no defined traversal order",
+                        layer_ids=layer_ids)
+    if flagged:
+        log.info("Filed load-time data-quality reports for %d records", len(flagged))
+
+
+# ---------------------------------------------------------------------------
 # GIS reload callbacks
 # ---------------------------------------------------------------------------
 
@@ -214,6 +269,7 @@ def _on_gpkg_reload_success() -> None:
     """on_success callback for gis_provisioning.watch(). GIS code only signals
     "a reload succeeded"; deciding what that means for element/service state and
     metrics is this layer's job."""
+    file_load_time_data_quality_reports()
     _metrics.reload_events_total.labels(trigger="gpkg_watcher", outcome="success").inc()
     log.info(
         "GIS data reload complete — %d SSAP, %d RCL — resuming normal service",
@@ -346,6 +402,7 @@ async def lifespan_startup() -> None:
         raise
 
     _metrics.reload_events_total.labels(trigger="startup", outcome="success").inc()
+    file_load_time_data_quality_reports()
     log.info(
         "GIS data loaded: %d SSAP, %d RCL",
         gis_provisioning.ssap_count(),

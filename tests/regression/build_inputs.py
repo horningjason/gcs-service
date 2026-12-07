@@ -480,8 +480,7 @@ def _narrowing_demonstrated(fixture_id: str, chunk: str, doc: str) -> tuple[int,
     origin = origin_shapes.origin_of(shape)
     unnarrowed = reverse_search.search(
         origin,
-        ssap=provisioning.ssap_records(),
-        rcl=provisioning.rcl_records(),
+        index=provisioning.snapshot().index,
         radius_m=runtime_state._reverse_search_radius_m,
     )
 

@@ -17,6 +17,7 @@ from src.geocode import position as forward_position
 from src.reverse import civic_derivation, response_assembly, search
 from src.reverse import origin as shapes
 from src.gis.records import RCLRecord, SSAPRecord
+from src.gis.spatial_index import ReverseIndex
 
 SEGMENT = "LINESTRING (-100.800 46.810, -100.780 46.810)"
 MARGIN = 15.0
@@ -44,7 +45,8 @@ def _ssap_record(fid=1, lon=-100.79, lat=46.81, **kwargs):
 
 
 def _derive_at(record, lon, lat, margin=MARGIN):
-    hits = search.rcl_hits(shapes.Point(lon, lat).origin(), [record.source], radius_m=500.0)
+    hits = search.rcl_hits(shapes.Point(lon, lat).origin(),
+                           ReverseIndex.build([], [record.source]), radius_m=500.0)
     return civic_derivation.derive(hits[0], endpoint_margin_m=margin)
 
 
@@ -56,8 +58,8 @@ def test_ssap_civic_is_read_straight_off_the_record():
     """No derivation, inference or synthesis at this rung."""
     hits = search.ssap_hits(
         shapes.Point(-100.79, 46.81).origin(),
-        [_ssap_record(1, Add_Number=701, St_Name="16th", St_PosTyp="St",
-                      A1="ND", A2="Burleigh", A3="Bismarck", Post_Code="58501")],
+        ReverseIndex.build([_ssap_record(1, Add_Number=701, St_Name="16th", St_PosTyp="St",
+                      A1="ND", A2="Burleigh", A3="Bismarck", Post_Code="58501")], []),
         radius_m=250.0,
     )
     derived = civic_derivation.derive(hits[0], endpoint_margin_m=MARGIN)
@@ -75,7 +77,7 @@ def test_administrative_elements_come_from_the_record_not_a_polygon():
     must hand those same fields back."""
     hits = search.ssap_hits(
         shapes.Point(-100.79, 46.81).origin(),
-        [_ssap_record(1, A2="Burleigh", A3="Bismarck", St_Name="16th")],
+        ReverseIndex.build([_ssap_record(1, A2="Burleigh", A3="Bismarck", St_Name="16th")], []),
         radius_m=250.0,
     )
     derived = civic_derivation.derive(hits[0], endpoint_margin_m=MARGIN)
@@ -88,7 +90,7 @@ def test_a_sparse_record_is_returned_not_skipped():
     completeness standard i3 never gave it."""
     hits = search.ssap_hits(
         shapes.Point(-100.79, 46.81).origin(),
-        [_ssap_record(1, St_Name="16th")],  # no municipality, no number
+        ReverseIndex.build([_ssap_record(1, St_Name="16th")], []),  # no municipality, no number
         radius_m=250.0,
     )
     derived = civic_derivation.derive(hits[0], endpoint_margin_m=MARGIN)
@@ -102,7 +104,7 @@ def test_an_element_with_no_source_is_omitted_not_emitted_empty():
     one asserts nothing while inviting a consumer to read it as an assertion."""
     hits = search.ssap_hits(
         shapes.Point(-100.79, 46.81).origin(),
-        [_ssap_record(1, St_Name="16th")], radius_m=250.0)
+        ReverseIndex.build([_ssap_record(1, St_Name="16th")], []), radius_m=250.0)
     derived = civic_derivation.derive(hits[0], endpoint_margin_m=MARGIN)
 
     assert "A3" not in derived.civic.populated()
@@ -201,7 +203,8 @@ def test_a_zero_length_range_reverses_to_its_single_number():
 
 def _hits_at(lon, lat, ssap=(), rcl=(), radius=250.0, shape=None):
     origin = (shape or shapes.Point(lon, lat)).origin()
-    return origin, search.search(origin, ssap=list(ssap), rcl=list(rcl), radius_m=radius)
+    return origin, search.search(origin, index=ReverseIndex.build(list(ssap), list(rcl)),
+                                 radius_m=radius)
 
 
 def test_the_strict_interface_returns_one_address():

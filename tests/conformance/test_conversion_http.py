@@ -94,8 +94,8 @@ def client(monkeypatch):
     scoring_stubs.install(monkeypatch)
     monkeypatch.setattr(server, "NtpClient", lambda **kwargs: _FakeNtpClient())
     monkeypatch.setenv("GCS_GPKG_PATH", "")
-    monkeypatch.setattr(provisioning, "_ssap", [_ssap()])
-    monkeypatch.setattr(provisioning, "_rcl", [_rcl()])
+    monkeypatch.setattr(provisioning, "_snapshot",
+                        provisioning.build_snapshot([_ssap()], [_rcl()]))
     with TestClient(server.app) as c:
         yield c
 
@@ -109,8 +109,8 @@ def street_only_client(monkeypatch):
     scoring_stubs.install(monkeypatch)
     monkeypatch.setattr(server, "NtpClient", lambda **kwargs: _FakeNtpClient())
     monkeypatch.setenv("GCS_GPKG_PATH", "")
-    monkeypatch.setattr(provisioning, "_ssap", [])
-    monkeypatch.setattr(provisioning, "_rcl", [_rcl()])
+    monkeypatch.setattr(provisioning, "_snapshot",
+                        provisioning.build_snapshot([], [_rcl()]))
     with TestClient(server.app) as c:
         yield c
 
@@ -127,8 +127,7 @@ def spread_segments_client(monkeypatch):
     scoring_stubs.install(monkeypatch)
     monkeypatch.setattr(server, "NtpClient", lambda **kwargs: _FakeNtpClient())
     monkeypatch.setenv("GCS_GPKG_PATH", "")
-    monkeypatch.setattr(provisioning, "_ssap", [])
-    monkeypatch.setattr(provisioning, "_rcl", [
+    monkeypatch.setattr(provisioning, "_snapshot", provisioning.build_snapshot([], [
         _rcl(1, NGUID="{RCL-near}", geometry_wkt=(
             f"LINESTRING ({LON - 0.004} {_RCL_LAT}, {LON + 0.004} {_RCL_LAT})"
         )),
@@ -136,7 +135,7 @@ def spread_segments_client(monkeypatch):
             f"LINESTRING ({LON - 0.004 + 0.07} {_RCL_LAT}, "
             f"{LON + 0.004 + 0.07} {_RCL_LAT})"
         )),
-    ])
+    ]))
     with TestClient(server.app) as c:
         yield c
 
@@ -677,7 +676,7 @@ def test_the_route_and_strict_answer_elect_the_same_candidate(client):
     shape = gml_xml.parse_shape(admitted.chunk)
     origin = origin_shapes.origin_of(shape)
     hits = reverse_search.search(
-        origin, ssap=provisioning.ssap_records(), rcl=provisioning.rcl_records(),
+        origin, index=provisioning.snapshot().index,
         radius_m=runtime_state._reverse_search_radius_m,
     )
     direct = reverse_assembly.strict_answer(

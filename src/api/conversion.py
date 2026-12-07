@@ -89,10 +89,11 @@ def geocode(admitted: AdmittedRequest) -> ForwardConversion:
         for item in parsed.dropped:
             log.info("Dropped %s=%r: %s", item.element, item.value, item.reason)
 
+    snap = provisioning.snapshot()
     found = candidate_identification.identify(
         parsed.civic,
-        ssap=provisioning.ssap_records(),
-        rcl=provisioning.rcl_records(),
+        ssap=snap.ssap,
+        rcl=snap.rcl,
         score=forward_scorer(),
         min_match_score=runtime_state._min_match_score,
         offset_m=runtime_state._rcl_offset_m,
@@ -223,8 +224,7 @@ def reverse_geocode(admitted: AdmittedRequest) -> ReverseConversion:
 
     hits = reverse_search.search(
         origin,
-        ssap=provisioning.ssap_records(),
-        rcl=provisioning.rcl_records(),
+        index=provisioning.snapshot().index,
         radius_m=runtime_state._reverse_search_radius_m,
     )
     answers = reverse_assembly.answers(

@@ -93,8 +93,8 @@ def success_client(monkeypatch):
     scoring_stubs.install(monkeypatch)
     monkeypatch.setattr(server, "NtpClient", lambda **kwargs: _FakeNtpClient())
     monkeypatch.setenv("GCS_GPKG_PATH", "")
-    monkeypatch.setattr(provisioning, "_ssap", [_ssap()])
-    monkeypatch.setattr(provisioning, "_rcl", [_rcl()])
+    monkeypatch.setattr(provisioning, "_snapshot",
+                        provisioning.build_snapshot([_ssap()], [_rcl()]))
     with TestClient(server.app) as c:
         yield c
 

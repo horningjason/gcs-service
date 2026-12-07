@@ -55,6 +55,27 @@ records that no provisioned class does — so it is inert today, by design rathe
 than by oversight, and retained as structure for the volumetric classes §7.4
 anticipates.
 
+ONE PASS, OVER AN INDEX (decision 125)
+
+The pass reads a ReverseIndex (src/gis/spatial_index.py) rather than the raw
+layer lists. Its R-tree hands back every record that COULD fall within the
+radius — a provable superset, derived in that module — and everything below
+runs on those exactly as it ran on the whole layer: the same geodesic
+distance, the same perpendicular projection, the same radius test, the same
+ordering. §10.2 names this as an optimisation rather than a unit, and it is
+nothing more: the answer for a given request is unchanged, only the records
+that could not have been in it are no longer measured.
+
+FILING SCOPE (decision 99 as amended by decision 125)
+
+A hit whose record carries NGUID_MISSING is filed here, per request, because
+the request actually used that record. The structural conditions that make a
+record unsearchable — NO_GEOMETRY, MULTIPART_SEGMENT — are no longer filed
+from this module: such records are not in the index and never reach it, and
+they are filed once per GIS load instead (src/app/lifecycle.py). Before
+decision 125 this module filed every flagged record in the deployment on
+every reverse request, because it visited every record on every request.
+
 WHERE SCORING COMES FROM
 
 Injected, exactly as §6.5's is on the forward side. §10.6 settles the shape of
@@ -80,7 +101,7 @@ from src.engine.models import (
     RclGisRecord,
     SsapGisRecord,
 )
-from src.gis.records import RCLRecord, SSAPRecord
+from src.gis.spatial_index import ReverseIndex
 from src.reverse.origin import SearchOrigin
 
 
@@ -181,29 +202,27 @@ def _vertically_bands(origin: SearchOrigin, altitude: Optional[float]) -> bool:
 
 def ssap_hits(
     origin: SearchOrigin,
-    records: Iterable[SSAPRecord],
+    index: ReverseIndex,
     *,
     radius_m: float,
 ) -> list[Hit]:
-    """Address points within the radius."""
+    """Address points within the radius.
+
+    The index holds only located records (decision 55), so the no-geometry
+    case never arrives here; see FILING SCOPE above.
+    """
     ssap_layer = os.environ.get("GCS_SSAP_LAYER", "SiteStructureAddressPoint")
     out: list[Hit] = []
-    for record in records:
-        gis = SsapGisRecord.from_record(record)
-        if gis.has_flag(DataQualityFlag.NGUID_MISSING):
-            fire_gis_dr(GISProblem.OmittedField, ProblemSeverity.Minor,
-                        detail="NGUID", layer_ids=ssap_layer)
-        if gis.has_flag(DataQualityFlag.NO_GEOMETRY):
-            fire_gis_dr(GISProblem.BadGeometry, ProblemSeverity.Moderate,
-                        detail="no usable geometry", layer_ids=ssap_layer)
-        if not gis.is_located or gis.position is None:
-            continue
+    for gis in index.ssap_near(origin.longitude, origin.latitude, radius_m):
         distance = geometry.distance_m(
             origin.longitude, origin.latitude,
             gis.position.longitude, gis.position.latitude,
         )
         if distance > radius_m:
             continue
+        if gis.has_flag(DataQualityFlag.NGUID_MISSING):
+            fire_gis_dr(GISProblem.OmittedField, ProblemSeverity.Minor,
+                        detail="NGUID", layer_ids=ssap_layer)
         contained = (
             origin.shape is not None
             and origin.shape.contains(
@@ -224,7 +243,7 @@ def ssap_hits(
 
 def rcl_hits(
     origin: SearchOrigin,
-    records: Iterable[RCLRecord],
+    index: ReverseIndex,
     *,
     radius_m: float,
 ) -> list[Hit]:
@@ -243,31 +262,22 @@ def rcl_hits(
     an interpolable one. The exposure is bounded: tier participates only among
     contained candidates, so no Point input is affected, and a Point input is
     the common case.
+
+    The index holds only single-part segments with a readable vertex path
+    (decisions 53, 55), vertices already extracted; see FILING SCOPE above.
     """
     rcl_layer = os.environ.get("GCS_RCL_LAYER", "RoadCenterLine")
     out: list[Hit] = []
-    for record in records:
-        gis = RclGisRecord.from_record(record)
+    for entry in index.rcl_near(origin.longitude, origin.latitude, radius_m):
+        gis = entry.record
+        projection = geometry.project_onto_path(
+            entry.vertices, origin.longitude, origin.latitude
+        )
+        if projection.offset_m > radius_m:
+            continue
         if gis.has_flag(DataQualityFlag.NGUID_MISSING):
             fire_gis_dr(GISProblem.OmittedField, ProblemSeverity.Minor,
                         detail="NGUID", layer_ids=rcl_layer)
-        if gis.has_flag(DataQualityFlag.NO_GEOMETRY):
-            fire_gis_dr(GISProblem.BadGeometry, ProblemSeverity.Moderate,
-                        detail="no usable geometry", layer_ids=rcl_layer)
-        if gis.has_flag(DataQualityFlag.MULTIPART_SEGMENT):
-            fire_gis_dr(GISProblem.BadGeometry, ProblemSeverity.Moderate,
-                        detail="multi-part segment: no defined traversal order",
-                        layer_ids=rcl_layer)
-        if not gis.is_located or gis.is_multipart:
-            continue
-        try:
-            vertices = geometry.vertices_of(gis.geometry)
-        except ValueError:
-            continue
-
-        projection = geometry.project_onto_path(vertices, origin.longitude, origin.latitude)
-        if projection.offset_m > radius_m:
-            continue
         contained = (
             origin.shape is not None
             and origin.shape.contains(projection.longitude, projection.latitude, None)
@@ -287,8 +297,7 @@ def rcl_hits(
 def search(
     origin: SearchOrigin,
     *,
-    ssap: Sequence[SSAPRecord],
-    rcl: Sequence[RCLRecord],
+    index: ReverseIndex,
     radius_m: float,
 ) -> list[Hit]:
     """One pass over both layers, ordered by §10.3.
@@ -299,8 +308,8 @@ def search(
     is nearest and returns 200.
     """
     return order(
-        ssap_hits(origin, ssap, radius_m=radius_m)
-        + rcl_hits(origin, rcl, radius_m=radius_m)
+        ssap_hits(origin, index, radius_m=radius_m)
+        + rcl_hits(origin, index, radius_m=radius_m)
     )
 
 
