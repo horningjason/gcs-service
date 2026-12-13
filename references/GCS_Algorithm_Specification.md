@@ -1229,6 +1229,8 @@ Each FE in the GCS MUST implement the server-side of the ElementState event noti
 
 ***✔ WIRED (decision 109):** The SIP transport is implemented via `src/notify/sip_notifier.py`, a real `SipWireAdapter` ported from lvf-service's maintained reference (UDP+TCP, real SIP message parsing).*
 
+***✔ WIRED (decision 126 — corrects decision 109's premise):** Under `GCS_WORKERS > 1` exactly one worker, chosen by a file-lock election beside the GeoPackage (`src/app/leader.py`), binds the SIP listener, emits the §4.12.3 state-change LogEvents, and announces GoingDown at shutdown. Before decision 126 the gate decision 109 describes consulted core's always-true placeholder and let every worker through. Every worker still delivers NOTIFYs to the subscribers registered with it.*
+
 ***✔ WIRED (decision 113):** `logging_client` is now passed through, matching every other GCS core component — a `SubscribeLogEvent` is emitted for every processed SUBSCRIBE. `validate_target_uri` remains deliberately unimplemented: no reference posture exists in LVF or MCS to port from, and decision 113 declines to have GCS originate a novel security-adjacent design ahead of its own reference implementations. Parked, not dropped.*
 
 ## A.5 ServiceState Event Notification
@@ -1237,7 +1239,7 @@ Each FE in the GCS MUST implement the server-side of the ElementState event noti
 
 The set of GCS FEs within an ESInet MUST implement the server-side of the ServiceState event notification package. Where multiple ESInet levels exist within a state, it is RECOMMENDED that the state-level GCS implement ServiceState as a single service rather than one per level. i3-fe-core state.service_state.
 
-***✔ WIRED (decision 109):** Carried over the same SIP transport as §A.4 — one `SipWireAdapter` serves both event packages.*
+***✔ WIRED (decision 109):** Carried over the same SIP transport as §A.4 — one `SipWireAdapter` serves both event packages. Leader-gated as §A.4 (decision 126).*
 
 ## A.6 Discrepancy Reporting
 
@@ -2223,6 +2225,29 @@ It does not, in fact, change the elected answer either, and that is worth record
 
 **Verification:** `tests/conformance/test_spatial_index.py` walks geodesic circles at seven latitudes and three radii and asserts every point lies inside the box; compares the indexed search against a brute-force reference over 60 randomised probes of synthetic data; and covers source-order stability, unsearchable-record handling, snapshot isolation across a reload, and the load-time pass (tokens, details, leader-only). Per-request filing tests in `test_reverse_search.py` are rewritten to the new scope. Against the real deployment, the new search was compared end-to-end with the pre-decision code (taken from git) and against an unfiltered scan of the same records; see Appendix D, Version 17, for counts and timings.
 
+### 126 — §A.4, §A.5 (corrects the premise of 109) — the leader gate the process singletons rely on is a real cross-process election, not core's always-true placeholder
+
+**Decision:** The GCS elects one leader among its gunicorn workers with a non-blocking exclusive `flock()` on `.gcs_leader.lock`, created beside `GCS_GPKG_PATH` (`src/app/leader.py`'s `FileLockWorkerContext`, ported from lvf-service's `src/federation/coverage.py::_acquire_leadership()`). The first worker to take the lock is the leader; every other worker fails `LOCK_NB` immediately and is a non-leader. The descriptor is held for the life of the process and never closed, so the kernel releases the lock when the leader dies and leadership passes to the next worker that contends — there is no lease, heartbeat or timeout. `lifecycle.lifespan_startup()` is the one call site of `acquire_leadership()`, placed ahead of the missing-GeoPackage early return so a degraded worker still knows whether it owns the singletons. Everything else reads the election *live*, as the callable `leader.is_leader`, never as a captured bool: `build_core_components()` runs at import time, before startup has elected, and the election reports False on POSIX until it does. The leader alone runs:
+
+1. the SIP listener (`maybe_start_sip()`, decision 109);
+2. the §4.12.3 state-change LogEvents — `ElementStateNotifier`/`ServiceStateNotifier` take `is_leader=` (requires i3-fe-core ≥ v0.4.2). The gate covers the LogEvent only: core still fans NOTIFY bodies out to local subscribers in every worker, because suppressing those as well would silence state notification rather than de-duplicate it;
+3. the GoingDown announcement in `lifespan_shutdown()`;
+4. decision 125's once-per-load data-quality filing (`file_load_time_data_quality_reports()`).
+
+There is no configuration variable. The lock path is derived from the data path, so the election group is exactly the set of workers sharing one GeoPackage, and that directory must be writable. Where `fcntl` is absent (Windows) every process reports itself leader.
+
+**Why this corrects decision 109 rather than extending it.** Decision 109 records SIP startup as "gated on … leadership via the same `WorkerContext`/`is_leader()` GCS already uses for gunicorn multi-worker deployment". The gate was real code; what it consulted was not. `lifecycle.py` used `i3_fe_core.runtime.worker.SingleWorkerContext`, whose `is_leader()` returns True unconditionally — core's documented placeholder to be replaced before a multi-worker deployment (i3-fe-core README design rule 4). Under `GCS_WORKERS=1` that answer is correct, so nothing was ever *wrong* in the single-process deployment. Under `GCS_WORKERS > 1` every gate written against it let every worker through: each worker tried to bind the same SIP port (a startup crash for all but one, not graceful degradation), and each worker's own StateStore emitted the same element-wide state transition once per worker. Decision 109's text described the intended design accurately and the running system inaccurately, and the register recorded no decision that noticed the difference. Decision 109 is left as written, as the register's history, and this entry is its correction.
+
+**Why a file lock rather than an election protocol.** Core's own docstring points at Redis or etcd, which is the right answer for election *across hosts*. The GCS does not need that. What is being de-duplicated is a set of per-process singletons inside one gunicorn master's worker pool, and those workers share a filesystem by construction, since they share the GeoPackage. A file lock covers exactly that scope, adds no dependency and no new failure mode, and needs no failure detection beyond process death, which the kernel already provides. A second GCS *host* is a separate element with its own identity and its own SIP listener, and is supposed to publish its own state, so cross-host election would be wrong as well as unnecessary. Two alternatives were not taken, and are recorded here so they are not re-proposed without an answer to the reason they lost: a new `GCS_LEADER_LOCK_PATH` variable (a second statement of something the data path already settles, and a way for two worker pools to elect across different datasets or for one pool to split); electing in the gunicorn master via a server hook (the singletons are per-worker objects, so the master would still have to tell a worker it had been chosen, which is a second mechanism doing the lock's job).
+
+**Why "always leader" on Windows is correct, not degraded.** Multi-worker means gunicorn, and gunicorn needs `fcntl` and `os.fork`. A Windows GCS is therefore single-process by construction, and "this process is the leader" is the true answer there.
+
+**What is deliberately not leader-gated: the GeoPackage watcher.** Every worker runs its own `gis_provisioning.watch()` thread, and must. Each worker holds its own `GisSnapshot` (decision 125) in its own memory; a reload performed only by the leader would leave every other worker serving the old dataset indefinitely. Finding, surfaced here rather than reconciled silently: `maybe_start_sip()`'s docstring calls the SIP listener "leader-gated like every other process singleton this module starts (the GIS watcher thread below)", and `CLAUDE.md` repeated it. The code is right and that sentence is wrong — the watcher is per-worker. The comparison is dropped rather than the watcher gated to match it: `CLAUDE.md` and the `maybe_start_sip()` docstring are both corrected alongside this decision. Separately, `src/app/leader.py`'s module docstring cited decision 109's sentence as "§A.4's decision-106 text"; decision 106 is unrelated (Appendix C.2 question 7), and the citation now reads decision 109.
+
+**Not changed: what a non-leader still does.** Every worker still serves conversions, answers `/ElementState` and `/ServiceState` from its own StateStore, files decision 99's per-request discrepancy reports for the records its own requests touch, and delivers NOTIFYs to subscribers registered with it. Only work that would otherwise be duplicated once per worker — a bound port, an element-wide announcement, a whole-dataset pass — is gated.
+
+**Verification:** `tests/conformance/test_leader_gate.py`. It covers: leadership not assumed before the election runs; an election decided once with no re-contending; a worker that loses the lock being a non-leader; notifiers wired with the live gate; leader-only state LogEvents with NOTIFY fan-out kept on non-leaders; and GoingDown announced by the leader alone, before SIP stops, with shutdown continuing if the announcement raises. Contention cases drive a real second process against the real lock and skip where `fcntl` is absent: on Windows, 6 passed and 4 skipped (Session 20). They are unrunnable there, not unverified, the same posture `tests/security/` takes for gunicorn.
+
 # Appendix C — Open Tasks and Questions
 
 Working state carried between sessions. Emptied as items are resolved.
@@ -2607,6 +2632,12 @@ Soundex encodes letters only; a digit-leading street name's identity-bearing con
 
 
 # Appendix D — Document Change Log
+
+### Version 18 — December 2026
+
+**Change:** Added Appendix B decision 126 (§A.4, §A.5; corrects the premise of decision 109). It records the file-lock leader election in `src/app/leader.py`, which landed in code (commit `299d7ac`) without a register entry, and lists the four things it gates: the SIP listener, the state-change LogEvents, the GoingDown announcement, and decision 125's load-time filing. §A.4 and §A.5 gain a decision-126 line. No behaviour changes; two code comments are corrected (below). `CLAUDE.md` is corrected in two places: the i3-fe-core pin it names is now `v0.4.2`, matching `requirements.txt`, and it no longer describes the GeoPackage watcher as leader-gated.
+
+**Rationale:** Session 20, from a documentation-currency check of the spec against git history. Decision 109 records SIP startup as leader-gated through a `WorkerContext` that in fact always answered True, so under `GCS_WORKERS > 1` the gate passed every worker. The code was fixed without the register noticing the gap. Two code-comment inaccuracies found on the way are corrected and recorded in decision 126: `maybe_start_sip()`'s docstring called the GeoPackage watcher leader-gated (it is per-worker, correctly), and `src/app/leader.py` cited decision 109's text as decision 106. `tests/conformance/test_leader_gate.py`: 6 passed, 4 skipped on Windows (the contention cases need `fcntl`).
 
 ### Version 17 — December 2026
 

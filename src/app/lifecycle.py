@@ -134,11 +134,13 @@ def maybe_start_sip() -> None:
 
     i3 §4.5 places the same MUST on the GCS that §4.4 places on the MCS: each
     FE publishes ElementState/ServiceState over SIP, not just HTTP. Ported
-    from lvf-service/src/server.py's _maybe_start_sip() — leader-gated like
-    every other process singleton this module starts (the GIS watcher thread
-    below): under GCS_WORKERS > 1, every worker binding the same UDP/TCP port
-    is a startup crash, not graceful degradation, so only the leader worker
-    starts it (i3-fe-core README design rule 4). mcs-service's equivalent
+    from lvf-service/src/server.py's _maybe_start_sip() — leader-gated
+    (decision 126): under GCS_WORKERS > 1, every worker binding the same
+    UDP/TCP port is a startup crash, not graceful degradation, so only the
+    leader worker starts it (i3-fe-core README design rule 4). Not every
+    thread this module starts is gated: the GIS watcher below runs in every
+    worker, because each worker holds its own GisSnapshot (decision 125) and
+    a leader-only reload would leave the others serving stale data. mcs-service's equivalent
     starts unconditionally and is awaited directly rather than leader-gated
     and fire-and-forget — the right call for MCS, which runs single-process
     only today (see its CLAUDE.md), but not for the GCS, which is deployed

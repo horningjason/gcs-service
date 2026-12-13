@@ -9,11 +9,11 @@ you deploy multi-worker" (i3-fe-core README design rule 4). Under
 `GCS_WORKERS=1` that is correct by definition, so the stub was never *wrong*,
 only inert: every gate written against it (`maybe_start_sip()`, the §4.12.3
 state-change LogEvent gate, the GoingDown announcement) was structurally
-present and semantically a no-op the moment `GCS_WORKERS > 1`. Spec §A.4's
-decision-106 text already describes SIP startup as gated "via the same
+present and semantically a no-op the moment `GCS_WORKERS > 1`. Spec decision 109
+(§A.4) already describes SIP startup as gated "via the same
 `WorkerContext`/`is_leader()` GCS already uses for gunicorn multi-worker
 deployment"; this module is what makes that sentence true rather than
-aspirational.
+aspirational, and spec decision 126 records the correction.
 
 MECHANISM, AND WHY A FILE LOCK RATHER THAN AN ELECTION PROTOCOL
 
