@@ -10,7 +10,10 @@ This file is about running the thing.
 
 ## 1. Prerequisites
 
-- Python 3.11+ (developed against 3.14)
+- Python 3.14, the version in `.python-version` and in the `Dockerfile`'s
+  base image. Local and container builds deliberately use the same version.
+- [uv](https://docs.astral.sh/uv/), which creates the venv and installs both
+  Python 3.14 and the dependencies
 - The GIS data this service converts against: a GeoPackage with
   `SiteStructureAddressPoint` and `RoadCenterLine` layers, placed at
   `data/data.gpkg`. It is **not** in version control — `.gitignore` excludes
@@ -20,8 +23,34 @@ This file is about running the thing.
 ## 2. Install
 
 ```bash
-pip install -r requirements.txt
+uv venv                              # .venv on the Python in .python-version
+uv pip sync requirements.txt
 ```
+
+Activate it once per shell: `.venv\Scripts\Activate.ps1` (PowerShell),
+`source .venv/Scripts/activate` (Git Bash), or `source .venv/bin/activate`
+(macOS/Linux).
+
+Deactivate any *other* project's venv first. `uv pip` installs into
+whichever venv is active (`VIRTUAL_ENV`) in preference to the `.venv` in the
+current directory, so running it from here with a sibling service's venv
+active installs into that one. `uv pip sync --python .venv requirements.txt`
+removes the doubt.
+
+**Changing dependencies.** `requirements.in` lists the packages this service
+uses directly, and is the file to edit. `requirements.txt` is generated from it
+and pins every package, indirect ones included, for Windows and Linux alike;
+do not edit it by hand. After changing `requirements.in`:
+
+```bash
+uv pip compile requirements.in --universal --python-version 3.14 -o requirements.txt
+uv pip sync requirements.txt
+```
+
+Commit both files. The `Dockerfile` installs from `requirements.txt`, so the
+image gets exactly the versions tested locally. To take newer versions of
+indirect dependencies without changing `requirements.in`, add `--upgrade` to
+the compile.
 
 ## 3. Configure
 

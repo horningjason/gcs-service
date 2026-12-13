@@ -16,7 +16,7 @@ candidates instead of a single best-guess answer.
 ## Commands
 
 ```bash
-pip install -r requirements.txt      # Python 3.11+ (developed against 3.14)
+uv venv && uv pip sync requirements.txt   # Python 3.14 (.python-version = Dockerfile)
 python main.py                       # dev server on http://localhost:8000
 pytest                               # conformance + security, no server needed
 python -m tests.regression.runner    # golden-file suite, real data, not pytest
@@ -112,9 +112,11 @@ Two structural points worth knowing before editing:
 
 **i3-fe-core is consumed as a library, not a framework.** The GCS keeps its own
 FastAPI app and wires core components in at startup rather than handing routes
-to core's `create_app()`. It is pinned to a GitHub tag in `requirements.txt`
-(currently `v0.4.0`) — bump the tag and re-pin deliberately, checking
-`ADOPTION.md` in that repo for interface changes, rather than floating the pin.
+to core's `create_app()`. It is pinned to a GitHub tag in `requirements.in`
+(currently `v0.4.2`), and `requirements.txt`, compiled from it, locks that tag
+to its commit. Bump the tag and recompile deliberately, checking `ADOPTION.md`
+in that repo for interface changes, rather than floating the pin. The README's
+"Changing dependencies" paragraph has the compile command.
 
 **Scoring functions are injected, never defaulted.** §6.5 and §10.6 settle the
 *shape* of forward and reverse scoring and withhold the formulas (Appendix C
@@ -272,10 +274,9 @@ port). It binds a real UDP+TCP listener via the `sipmessage` library and
 publishes ElementState/ServiceState NOTIFYs, closing the i3 §4.5 conformance
 gap: ElementState and ServiceState were previously reachable only over HTTP
 (`/ElementState`, `/ServiceState`), never over SIP. Started from
-`src/app/lifecycle.py`'s `maybe_start_sip()` — leader-gated exactly like the
-GIS watcher thread, since under `GCS_WORKERS > 1` every worker binding the
-same port is a startup crash, not graceful degradation — and called from
-`src/server.py`'s `_lifespan()` rather than nested inside
+`src/app/lifecycle.py`'s `maybe_start_sip()` — leader-gated, since under
+`GCS_WORKERS > 1` every worker binding the same port is a startup crash, not
+graceful degradation — and called from `src/server.py`'s `_lifespan()` rather than nested inside
 `lifespan_startup()`, so a missing/unavailable GeoPackage (which returns
 early there rather than raising) never suppresses SIP. Fire-and-forget via
 `asyncio.ensure_future()`, mirroring lvf-service; mcs-service instead starts
