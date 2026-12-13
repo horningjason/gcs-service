@@ -59,3 +59,9 @@ Thumbs.db
 # Note: .vscode/ is intentionally NOT ignored here, matching mcs-service's
 # convention of checking in shared workspace settings. Remove the note above
 # and add ".vscode/" below if you'd rather keep it local-only.
+
+# --- Secrets, certs and large data (hardening) ---
+.env.*
+*.gpkg
+*.cache.json
+!.env.example
