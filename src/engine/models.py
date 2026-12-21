@@ -633,12 +633,32 @@ class RclGisRecord(GisRecord):
         """
         return self.part_count > 1
 
-    def civic_for_side(self, side: Side) -> CivicAddress:
+    def civic_for_side(self, side: Side, house_number: Optional[int] = None) -> CivicAddress:
         """§11.3 — the side selects the attribute set.
 
-        Administrative elements as well as street names. Add_Number is left
-        unset: an RCL asserts a range, and turning a position into a number is
-        §11.2's inversion, not a field to copy.
+        Administrative elements as well as street names. The record itself
+        supplies no Add_Number — a centerline asserts a range, not a number —
+        so the house number is set only when the caller passes one.
+
+        Decision 128 — the forward rung-2 caller (conversion._record_civic)
+        passes the query's Add_Number, because the interpolated position was
+        computed from it and rung 2 is reached only when it lies within this
+        side's asserted range (§7.2). That is reporting the input the answer
+        was derived from, not inventing one. The reverse caller
+        (src/reverse/civic_derivation.py) passes nothing and sets its own
+        synthesised number afterwards, unchanged.
+
+        CORRECTED, NOT MERELY EXTENDED. This docstring used to say Add_Number
+        was left unset because "turning a position into a number is §11.2's
+        inversion, not a field to copy" — and cited §11.2 for the opposite of
+        what it says. §11.2 governs ReverseGeocode, where a number must be
+        synthesised from a projected position, and it settles that the
+        synthesised number is EMITTED rather than withheld, because
+        INTERPOLATED_POINT labels it as derived. The forward direction needs
+        no inversion at all: the caller supplied the number. Decision 128
+        records the finding; RFC 5139's inability to mark HNO approximate
+        (the §11.2 / §16 gap) is unchanged, and the enhanced interface still
+        carries that signal in locationType.
         """
         values: dict[str, Any] = {}
         for element, template in _RCL_SIDED_ELEMENTS.items():
@@ -649,6 +669,8 @@ class RclGisRecord(GisRecord):
             value = getattr(self.source, element, None)
             if value is not None:
                 values[element] = value
+        if house_number is not None:
+            values["Add_Number"] = house_number
         return CivicAddress(**values)
 
     def civic_shared(self) -> CivicAddress:

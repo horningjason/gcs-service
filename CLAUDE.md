@@ -71,16 +71,27 @@ the numbering is stable and retained even once resolved). Every C.4 question
 was resolved and C.3 emptied as of Session 11, and neither has reopened —
 decisions 107-119 (Sessions 12-16) closed deferred-implementation items,
 corrected two wire-format findings, and fixed two real defects in §6 (decision
-118's ambiguity scope, decision 119's rung-1 applicability).
+118's ambiguity scope, decision 119's rung-1 applicability). Decisions 120-126
+(Sessions 17-20) closed C.2's items 9 and 10, extended §6.3 to rung 3, and
+landed the reverse spatial index and real leader election.
 
-**C.2 is open again as of Session 16**, and is the one place to look for live
-specification questions: decision 119 left item 9 there deliberately rather
-than answering it in passing — rung 3 has no ambiguity test at all, so the
-strict interface resolves a tie among segments by silently returning the
-first, currently one of 19 tied segments spread ~7 km. Read the item before
-touching `strict_answer`'s no-position branch; it enumerates the candidate
-answers and why none was picked yet. Otherwise what remains open is the §16
-gap register (NENA-facing) and the deferred implementation work below.
+**Decisions 127-129 (Session 21, spec Version 19)** fixed two defects reported
+off the i3 demo portal against the lab child ESInet. 127: a query naming a
+county or community held nowhere in the provisioned data returns 468 (307
+with a referral) before scoring, on both interfaces —
+`src/engine/places.py`, called from `conversion.geocode()`; it is an
+applicability test on the query like decision 119, explicitly not a
+candidate-set gate and not a coverage region, so read its module docstring
+before calling it either. 128: an enhanced rung-2 record carries the query's
+Add_Number as HNO (`civic_for_side`'s old §11.2 citation was backwards). 129:
+A2 is normalized (`scoring.normalize_place`, trailing "County" stripped)
+before decision 72's blend — the same normalization 127 uses for held county
+names.
+
+**C.2 is empty** — emptied at Session 11, reopened by item 9 (Session 16) and
+item 10 (Session 17), and empty again since decision 124 (Session 18);
+Session 21 added nothing to it. What remains open is the §16 gap register
+(NENA-facing) and the deferred implementation work below.
 
 ## Architecture
 
@@ -392,6 +403,16 @@ because nothing did meaningfully better, not because it won a real
 comparison. Don't re-run this sweep expecting a different answer; the
 scaffolding that produced it was intentionally removed after decision 80
 recorded the result in full.
+
+`_PLACE_KNOWN_MIN_EDIT_SIM` = 0.75 (`src/engine/places.py`, decision 127) is
+measured, not a strawman and not a knob (no `.env` binding: two GCSs holding
+the same data should agree on which queries they can answer). Session 21
+compared three membership rules against the lab release data; edit similarity
+alone at 0.75, after `normalize_place`, gave 0.8% out-of-area false accepts
+and at most 3.1% typo rejects, while `_community_qualifies` and a Soundex-AND
+variant each failed badly in one direction. Do not swap in
+`_community_qualifies` (pairwise, too loose against a whole name set) or add
+Soundex back; the constant's own comment carries the numbers.
 
 By contrast, `_MIN_POPULATION = 30` in `src/gis/field_stats.py` is a
 first-principles sample-size floor (decision 68), not a data-tuned value, and

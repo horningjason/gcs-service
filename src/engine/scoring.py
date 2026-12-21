@@ -73,6 +73,38 @@ opt out with binary=True rather than with decision 72's original
 phonetic=False: turning Soundex off but leaving edit distance on was itself
 too generous, per decision 82 below.
 
+COUNTY IS NORMALIZED BEFORE THE BLEND (decision 129, amends 72 and 78)
+
+A2 stays a class-(3) blend term — same weight, same discriminative factor —
+but both the query value and the record value pass through normalize_place(
+county=True) first: casefolded, punctuation and internal whitespace removed,
+and a trailing "county" stripped. Without that step the suffix every county
+name shares was doing the scoring. "Cass County" against "Burleigh County"
+scored 23.33 and against "Morton County" 26.92, purely from the eight
+characters " County" contributes to an edit distance over fifteen; bare
+"Cass" against "Burleigh County" scored 3.33. A field's score should not
+depend on whether the caller happened to type a suffix that every value in
+the field carries. Normalized, both forms of a wrong county score 0, a right
+county scores 100 whether or not "County" was typed (the exact-equality
+short-circuit in _normalized_similarity runs on the normalized strings), and
+spellings the provisioned data itself disagrees on — "LaMoure" on the
+parent's centerlines, "Lamoure" on its address points — compare equal.
+
+What this does NOT do, stated because it was measured: it does not fix the
+out-of-area defect decision 127 exists for. On the Session 21 Fargo
+reproduction both wrong-town candidates lost about 1.5 points (86.62 ->
+85.13 for the Bismarck point) and still cleared GCS_MIN_MATCH_SCORE — one
+term of seven cannot carry that. It is an honesty correction to the A2 term,
+made now because decision 127 needs the identical normalization for its
+held county names, and two spellings of "the same county" in one service
+would be a defect waiting to be found. normalize_place is therefore the
+single definition both decisions read; see src/engine/places.py.
+
+Not extended to Community. Decision 129 is scoped to A2, where the shared
+suffix is the measured problem; community names carry no such suffix, and
+widening the normalization to them would move every Community score in the
+regression suite for a reason no decision has argued.
+
 BINARY TERMS — closed vocabularies (decision 82, supersedes 81)
 
 St_Dir, A1 (state) and Country are not names a caller misspells; they are
@@ -544,6 +576,46 @@ def _normalize_token(value: Optional[str], expansions: Mapping[str, str] = {}) -
         return ""
     token = value.strip().upper()
     return expansions.get(token, token)
+
+
+def normalize_place(value: Optional[str], *, county: bool = False) -> Optional[str]:
+    """The one place-name normalization decisions 127 and 129 share.
+
+    Casefold; drop every character that is not a letter or digit (which
+    removes punctuation AND whitespace, internal as well as surrounding —
+    "La Moure", "LaMoure" and "Lamoure" all become "lamoure"); and, where
+    `county` is set, strip a trailing "county" so "Cass County", "cass" and
+    "CASS  COUNTY" are one value.
+
+    Public, and here rather than in src/engine/places.py, because decision
+    129 applies it inside this module's A2 term and decision 127 applies it
+    to the held names and the query before scoring ("the same normalization
+    decision 129 applies in scoring" — decision 127 item 3). Defining it once
+    is the point: if the scorer and the place test normalized differently, a
+    county the place test admitted could score as a mismatch, or the reverse.
+    places.py imports it from here; this module does not import places.py,
+    so the dependency runs one way.
+
+    Deliberately NOT _normalize_token. That helper uppercases and applies a
+    whole-token expansion table for street types and directionals; it keeps
+    internal spacing because street-name comparison depends on it. Place
+    names need the opposite treatment of spacing ("East Grand Forks" typed as
+    "EastGrandForks" is the same place), and no expansion table applies.
+
+    None stays None — an absent value is "no opinion", and must stay
+    distinguishable from a mismatch (decision 61's sparseness posture). A
+    value that normalizes to nothing (punctuation only) returns "", which
+    every caller treats as absent too. The "county" strip leaves a bare
+    "County" alone rather than emptying it: stripping it would turn a value
+    the caller did supply into one they did not, and the strip exists to
+    remove a shared suffix, not to erase a whole value.
+    """
+    if value is None:
+        return None
+    folded = "".join(ch for ch in value.casefold() if ch.isalnum())
+    if county and folded.endswith("county") and len(folded) > len("county"):
+        folded = folded[: -len("county")]
+    return folded
 
 
 def _edit_distance(a: str, b: str) -> int:
@@ -1104,7 +1176,13 @@ def score_ssap(query: CivicAddress, record: SSAPRecord) -> tuple[float, Mapping[
             _BASE_WEIGHTS["Community"] * (f(community_field) if community_field else 0.0),
         ),
         "A2": (
-            _normalized_similarity(query.A2, record.A2),
+            # Decision 129 — both sides normalized (case, punctuation,
+            # spacing, trailing "county") before decision 72's blend, so the
+            # shared suffix earns a wrong county nothing. Weight unchanged.
+            _normalized_similarity(
+                normalize_place(query.A2, county=True),
+                normalize_place(record.A2, county=True),
+            ),
             _BASE_WEIGHTS["A2"] * f("A2"),
         ),
         # Decision 82 class (2) — binary, not decision 72's edit-distance-only
@@ -1172,7 +1250,8 @@ def score_rcl(query: CivicAddress, record: RCLRecord) -> tuple[float, Mapping[st
         return max(candidates, key=lambda triple: triple[0])
 
     def sided_similarity(
-        col_prefix: str, *, phonetic: bool = True, binary: bool = False
+        col_prefix: str, *, phonetic: bool = True, binary: bool = False,
+        county: bool = False,
     ) -> Optional[float]:
         """A2/A1/Country's ambiguous-parity fallback. These fields use ONE
         pooled factor regardless of L/R side (field_stats pools sided pairs
@@ -1182,9 +1261,20 @@ def score_rcl(query: CivicAddress, record: RCLRecord) -> tuple[float, Mapping[st
         simply discarded. left_field/right_field are still passed (the
         column's own L/R names) because the helper's contract requires them,
         not because this caller consults them.
+
+        `county` is decision 129's normalization, applied to the query value
+        and to BOTH sides before either the parity-chosen comparison or the
+        best-of-sides fallback runs — so side selection, where it happens
+        here, compares the same normalized values the reported score does.
+        Only the A2 term sets it; A1 and Country are class-(2) binary terms
+        whose own normalization is decision 82's trim/casefold.
         """
         qval = getattr(query, col_prefix, None)
         left, right = sided(col_prefix)
+        if county:
+            qval = normalize_place(qval, county=True)
+            left = normalize_place(left, county=True)
+            right = normalize_place(right, county=True)
         if side is not None:
             chosen = left if side is Side.LEFT else right
             return _normalized_similarity(qval, chosen, phonetic=phonetic, binary=binary)
@@ -1251,7 +1341,9 @@ def score_rcl(query: CivicAddress, record: RCLRecord) -> tuple[float, Mapping[st
             community_similarity,
             _BASE_WEIGHTS["Community"] * (f(community_field) if community_field else 0.0),
         ),
-        "A2": (sided_similarity("A2"), _BASE_WEIGHTS["A2"] * f("A2")),
+        # Decision 129 — normalized on the query and both sides; see
+        # sided_similarity and score_ssap.
+        "A2": (sided_similarity("A2", county=True), _BASE_WEIGHTS["A2"] * f("A2")),
         # Decision 82 class (2) — binary, no gate. See score_ssap.
         "A1": (sided_similarity("A1", binary=True), _BASE_WEIGHTS["A1"] * f("A1")),
         "Country": (sided_similarity("Country", binary=True), _BASE_WEIGHTS["Country"] * f("Country")),

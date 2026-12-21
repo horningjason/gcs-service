@@ -151,9 +151,15 @@ def _dispatch_geocode_enhanced(raw_body: bytes, content_type: str) -> Response:
 
     if not converted.found:
         return _to_response(no_result_response("No candidate was derivable for the query address."))
+    # Mirrors src/api/enhanced.py exactly, including decision 128's house
+    # number — this function is that handler minus the ASGI layer, and a
+    # drift between the two would make the golden suite test a response the
+    # service never sends.
+    house_number = converted.query.Add_Number
     candidates = [
         response_json.forward_candidate(
-            answer, conversion.forward_record_document(candidate, answer, admitted)
+            answer,
+            conversion.forward_record_document(candidate, answer, admitted, house_number),
         )
         for candidate, answer in conversion.enhanced_forward_answers(converted)
     ]

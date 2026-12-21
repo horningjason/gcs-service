@@ -521,12 +521,23 @@ def test_rcl_side_selects_the_attribute_set():
     assert left.St_Name == right.St_Name == "State"
 
 
-def test_rcl_side_leaves_the_house_number_unset():
-    """An RCL asserts a range. Turning a position into a number is §11.2's
-    inversion, not a field to copy."""
+def test_rcl_side_copies_no_house_number_from_the_record_itself():
+    """A centerline asserts a range, not a number, so the record alone yields
+    no Add_Number. (This test used to justify that by citing §11.2 as a reason
+    to withhold a number; decision 128 found the citation backwards — §11.2
+    settles that a derived number is emitted. The behaviour pinned here is
+    only that nothing is invented from the record.)"""
     gis = RclGisRecord.from_record(
         _rcl(FromAddr_L=100, ToAddr_L=188, Parity_L="E", St_Name="State"))
     assert gis.civic_for_side(Side.LEFT).Add_Number is None
+
+
+def test_rcl_side_carries_the_house_number_it_is_given():
+    """Decision 128 — the forward rung-2 caller passes the query's number the
+    position was interpolated from, and it is set as given."""
+    gis = RclGisRecord.from_record(
+        _rcl(FromAddr_L=100, ToAddr_L=188, Parity_L="E", St_Name="State"))
+    assert gis.civic_for_side(Side.LEFT, house_number=150).Add_Number == 150
 
 
 # ---------------------------------------------------------------------------

@@ -686,3 +686,72 @@ def test_the_route_and_strict_answer_elect_the_same_candidate(client):
 
     assert direct is not None
     assert direct.civic.Add_Number == int(routed_hno)
+
+
+# ---------------------------------------------------------------------------
+# Decision 128 — an enhanced rung-2 record carries the query's house number
+#
+# Observed from the i3 demo portal: a query for 2800 Del Rio Drive came back
+# from /GeocodeEnhanced as an INTERPOLATED_POINT whose civic address had no
+# house number at all, so §8.2's diff (decision 11) reported a substitution
+# that never happened. The position was interpolated FROM that number, inside
+# the matched side's asserted range (§7.2), so echoing it reports the answer's
+# own input. Scoped to rung 2 by name: rung 3 placed nothing, SSAP carries the
+# record's own number, and the strict interface carries no civic at all.
+# ---------------------------------------------------------------------------
+
+def _enhanced_civic(resp) -> etree._Element:
+    document = etree.fromstring(
+        resp.json()["candidates"][0]["pidfLo"].encode("utf-8"), XML_PARSER
+    )
+    return document.find(f".//{q(NS_CIVIC, 'civicAddress')}")
+
+
+def test_an_enhanced_rung_2_record_carries_the_query_house_number(street_only_client):
+    with_hno = CIVIC_CHUNK.replace("<ca:HNO>3401</ca:HNO>", "<ca:HNO>3450</ca:HNO>")
+    resp = street_only_client.post(GEOCODE_ENH, content=presence(tuple_(with_hno)))
+    assert resp.status_code == 200
+    assert resp.json()["candidates"][0]["locationType"] == "INTERPOLATED_POINT"
+    assert _enhanced_civic(resp).find(q(NS_CIVIC, "HNO")).text == "3450"
+
+
+def test_only_the_house_number_is_echoed_not_its_suffix(street_only_client):
+    """Decision 128 — "Only Add_Number". §7.2 never compared HNS with
+    anything, so a record asserting the caller's suffix would assert a match
+    that was not tested."""
+    with_hns = CIVIC_CHUNK.replace(
+        "<ca:HNO>3401</ca:HNO>", "<ca:HNO>3450</ca:HNO><ca:HNS>A</ca:HNS>")
+    resp = street_only_client.post(GEOCODE_ENH, content=presence(tuple_(with_hns)))
+    civic = _enhanced_civic(resp)
+    assert civic.find(q(NS_CIVIC, "HNO")).text == "3450"
+    assert civic.find(q(NS_CIVIC, "HNS")) is None
+
+
+def test_a_rung_3_record_carries_no_house_number_even_when_the_query_had_one(
+    street_only_client,
+):
+    """A number no segment side can carry falls to rung 3: the whole segment,
+    no position, no side — so nothing was derived from the number, and
+    reporting it would assert a placement that did not happen."""
+    beyond = CIVIC_CHUNK.replace("<ca:HNO>3401</ca:HNO>", "<ca:HNO>9998</ca:HNO>")
+    resp = street_only_client.post(GEOCODE_ENH, content=presence(tuple_(beyond)))
+    assert resp.status_code == 200
+    assert resp.json()["candidates"][0]["locationType"] == "STREET_SEGMENT"
+    assert _enhanced_civic(resp).find(q(NS_CIVIC, "HNO")) is None
+
+
+def test_an_address_point_record_still_carries_its_own_number(client):
+    resp = client.post(GEOCODE_ENH, content=presence(tuple_(CIVIC_CHUNK)))
+    assert resp.json()["candidates"][0]["locationType"] == "ADDRESS_POINT"
+    assert _enhanced_civic(resp).find(q(NS_CIVIC, "HNO")).text == "3401"
+
+
+def test_the_strict_rung_2_answer_still_carries_no_civic_at_all(street_only_client):
+    """§8.1 — Geocode returns the geodetic representation only. Decision 128
+    is an enhanced-interface change and must not leak a civic onto the
+    strict response."""
+    with_hno = CIVIC_CHUNK.replace("<ca:HNO>3401</ca:HNO>", "<ca:HNO>3450</ca:HNO>")
+    resp = street_only_client.post(GEOCODE, content=presence(tuple_(with_hno)))
+    document = _pidf(resp, "pidfLoGeo")
+    assert document.find(f".//{q(NS_CIVIC, 'civicAddress')}") is None
+    assert document.find(f".//{q(NS_CIVIC, 'HNO')}") is None

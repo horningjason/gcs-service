@@ -1151,3 +1151,65 @@ def test_lifecycle_binds_the_configured_penalty():
     )(_point_origin(), _placed_hit("Geocoding"))[1][
         "geocoded_placement_penalty"
     ] == runtime_state._geocoded_placement_penalty
+
+
+# ---------------------------------------------------------------------------
+# A2 is normalized before decision 72's blend (decision 129, amends 72 and 78)
+#
+# Before this decision the " County" suffix every county shares was doing the
+# scoring: "Cass County" against "Burleigh County" scored 23.33 on suffix
+# overlap alone, while bare "Cass" scored 3.33 against the same record. These
+# tests pin the three observable consequences decision 129 names — a wrong
+# county scores 0 whatever the caller typed, the suffix never changes a
+# score, and a right county scores 100 either way — on both layers.
+# ---------------------------------------------------------------------------
+
+
+def test_a_wrong_county_earns_nothing_from_the_shared_suffix():
+    _, breakdown = scoring.score_ssap(
+        CivicAddress(St_Name="4th", A2="Cass County"),
+        _ssap(1, St_Name="4th", A2="Burleigh County"),
+    )
+    assert breakdown["A2"] == 0.0
+
+
+def test_typing_the_county_suffix_or_not_never_changes_the_score():
+    record = _ssap(1, St_Name="4th", A2="Burleigh County")
+    with_suffix = scoring.score_ssap(CivicAddress(St_Name="4th", A2="Cass County"), record)
+    without = scoring.score_ssap(CivicAddress(St_Name="4th", A2="Cass"), record)
+    assert with_suffix == without
+
+
+def test_the_right_county_scores_the_ceiling_with_or_without_the_suffix():
+    """The exact-equality short-circuit runs on the normalized strings, so
+    "Burleigh", "BURLEIGH COUNTY" and the record's "Burleigh County" are one
+    value scoring 100, not a near-miss of each other."""
+    record = _ssap(1, St_Name="4th", A2="Burleigh County")
+    for typed in ("Burleigh", "Burleigh County", "BURLEIGH  COUNTY"):
+        _, breakdown = scoring.score_ssap(CivicAddress(St_Name="4th", A2=typed), record)
+        assert breakdown["A2"] == 100.0, typed
+
+
+def test_the_rcl_a2_term_is_normalized_on_the_query_and_both_sides():
+    """score_rcl's sided A2 term — parity-chosen side and the best-of-sides
+    fallback alike — compares normalized values (decision 129 applies "on
+    SSAP and on both RCL sides")."""
+    from src.gis.records import RCLRecord
+
+    record = RCLRecord(
+        fid=1, NGUID="{RCL-1}", St_Name="4th", St_PosTyp="Street",
+        FromAddr_L=100, ToAddr_L=198, Parity_L="E",
+        FromAddr_R=101, ToAddr_R=199, Parity_R="O",
+        A2_L="Burleigh County", A2_R="Morton County",
+        geometry_wkt="LINESTRING (-100.800 46.810, -100.780 46.810)",
+    )
+    # Parity picks the left side (even) — right county, bare.
+    _, left = scoring.score_rcl(CivicAddress(St_Name="4th", A2="Burleigh", Add_Number=100), record)
+    assert left["A2"] == 100.0
+    # Parity picks the right side (odd) — wrong county, suffixed: nothing.
+    _, right = scoring.score_rcl(CivicAddress(St_Name="4th", A2="Cass County", Add_Number=101), record)
+    assert right["A2"] == 0.0
+    # No house number: best-of-sides, which must find the bare "Morton".
+    _, either = scoring.score_rcl(CivicAddress(St_Name="4th", A2="Morton"), record)
+    assert either["A2"] == 100.0
+

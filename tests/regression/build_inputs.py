@@ -76,11 +76,20 @@ def civic_chunk(
     *, country="US", a1="ND", a2, a3, rd, sts, hno=None, pod=None, unit_value=None,
     st_pretyp=None,
 ) -> str:
+    # a2 / a3 stay required keywords — every existing fixture names both, and
+    # forgetting one should be a TypeError rather than a silently thinner
+    # query — but None now omits the element, for decision 127's A2-only
+    # fixture (FWD-UNKNOWN-A2-001), which must name a county and NO community
+    # to show the A2 arm refusing on its own.
     fields = [
         f"<ca:country>{country}</ca:country>",
         f"<ca:A1>{a1}</ca:A1>",
-        f"<ca:A2>{a2}</ca:A2>",
-        f"<ca:A3>{a3}</ca:A3>",
+    ]
+    if a2 is not None:
+        fields.append(f"<ca:A2>{a2}</ca:A2>")
+    if a3 is not None:
+        fields.append(f"<ca:A3>{a3}</ca:A3>")
+    fields += [
         f"<ca:RD>{rd}</ca:RD>",
         f"<ca:STS>{sts}</ca:STS>",
     ]
@@ -913,6 +922,63 @@ def build() -> None:
             a2=placement["A2"], a3=placement["A3"], rd=placement["St_Name"],
             sts=placement["St_PosTyp"], hno=int(placement["Add_Number"]),
             pod=_pos_direction(placement),
+        ))),
+    )
+
+    # -- Decision 127: a place this data holds no record of ----------------
+    # The Session 21 defect's shape: a house number and street that DO exist
+    # in the data (the FWD-SSAP-EXACT-001 address), under a city and county
+    # that do not. Before decision 127 this answered 200 with that address
+    # point, because Add_Number and the street matched and A2/Community could
+    # only lower the score. "Fargo" / "Cass County" are literals rather than
+    # discovered values because what the fixture needs is a place ABSENT from
+    # the data; that holds for the central-ND data.gpkg this suite runs
+    # against. Against a statewide GeoPackage these would be held names and
+    # the fixture would (correctly) seed a 200 — the golden records whichever
+    # the loaded data implies.
+    unknown_place_civic = civic_chunk(
+        a2="Cass County", a3="Fargo", rd=street, sts=postyp, hno=hno, pod=pod,
+    )
+    unknown_comment = (
+        f"POST to {{TARGET}}. {hno} {street} {postyp} exists in the data (as "
+        f"FWD-SSAP-EXACT-001, in {city}), but this query places it in Fargo, "
+        "Cass County, which the data holds no record of. Decision 127: the "
+        "GCS does not substitute a place it holds for one it does not."
+    )
+    _write("FWD-UNKNOWN-PLACE-STRICT-001",
+           unknown_comment.format(TARGET="/Gcs/v1/Geocode") + " Expected: 468.",
+           presence(_tuple(unknown_place_civic)))
+    _write("FWD-UNKNOWN-PLACE-ENH-001",
+           unknown_comment.format(TARGET="/Gcs/v1/GeocodeEnhanced") +
+           " Expected: 468 on the enhanced interface too, with no candidate list.",
+           presence(_tuple(unknown_place_civic)))
+    _write(
+        "FWD-UNKNOWN-A2-001",
+        f"POST to /Gcs/v1/Geocode. {hno} {street} {postyp} with A2 Cass County "
+        "and no community at all, so decision 127's A2 arm decides alone: a "
+        "county the data holds no record of. Expected: 468.",
+        presence(_tuple(civic_chunk(
+            a2="Cass County", a3=None, rd=street, sts=postyp, hno=hno, pod=pod,
+        ))),
+    )
+
+    # -- Decision 128: a rung-2 record carries the query's house number ----
+    # Named rather than discovered, unlike the fixtures above: 2800 Del Rio
+    # Drive, Bismarck is the address the defect was reported against, and it
+    # is already committed in tests/requests/geocode_interpolated_point.xml
+    # (not an SSAP — the street's points jump 2728 -> 2801 — but inside an
+    # even right-side RCL range), so naming it here adds no address data to
+    # git that was not there. FWD-RCL-INTERP-ENH-001 covers the same rule on
+    # a discovered address.
+    _write(
+        "FWD-RUNG2-HNO-ENH-001",
+        "POST to /Gcs/v1/GeocodeEnhanced. 2800 Del Rio Drive, Bismarck is not "
+        "an address point but lies inside a RoadCenterLine side's range, so "
+        "it is interpolated at rung 2. Decision 128: the returned civic "
+        "address carries HNO 2800, the number the position was derived from. "
+        "Expected: 200, INTERPOLATED_POINT, civic HNO 2800.",
+        presence(_tuple(civic_chunk(
+            a2="Burleigh County", a3="Bismarck", rd="Del Rio", sts="Drive", hno=2800,
         ))),
     )
 

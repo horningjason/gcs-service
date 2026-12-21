@@ -112,9 +112,21 @@ async def geocode_enhanced(request: Request) -> Response:
     # to an underspecified query is a real candidate list, not a synthetic
     # blended point (decision 27). §6.3's ambiguity test therefore never fires
     # on this interface and cannot turn a real candidate list into a 468.
+    #
+    # Decision 128 — the query's Add_Number travels to the record builder so a
+    # rung-2 candidate's civic carries the number its position was derived
+    # from. conversion._record_civic decides per candidate; rung 3 and SSAP
+    # ignore it. converted.query.Add_Number is already None where decision 63
+    # dropped the number or none was sent, so nothing is echoed there.
+    #
+    # A decision 127 refusal never reaches here: it arrives as an empty
+    # candidate list and the `not converted.found` branch above answers 468
+    # (307 with a referral), the same as the strict route.
+    house_number = converted.query.Add_Number
     candidates = [
         response_json.forward_candidate(
-            answer, conversion.forward_record_document(candidate, answer, admitted)
+            answer,
+            conversion.forward_record_document(candidate, answer, admitted, house_number),
         )
         for candidate, answer in conversion.enhanced_forward_answers(converted)
     ]

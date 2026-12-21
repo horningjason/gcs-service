@@ -68,6 +68,12 @@ CASES: tuple[Case, ...] = (
     Case("FWD-DROPPED-HNO-ENH-001", GEOCODE_ENH),
     Case("FWD-DROPPED-HNO-STRICT-001", GEOCODE),
     Case("FWD-GEOCODED-PLACEMENT-ENH-001", GEOCODE_ENH),
+    # Decision 127 — a place the data holds no record of -> 468 on both.
+    Case("FWD-UNKNOWN-PLACE-STRICT-001", GEOCODE),
+    Case("FWD-UNKNOWN-PLACE-ENH-001", GEOCODE_ENH),
+    Case("FWD-UNKNOWN-A2-001", GEOCODE),
+    # Decision 128 — an enhanced rung-2 record carries the query's HNO.
+    Case("FWD-RUNG2-HNO-ENH-001", GEOCODE_ENH),
 
     # -- REV: ReverseGeocode search + civic derivation (§9-§12) ------------
     Case("REV-POINT-SSAP-001", REVERSE),

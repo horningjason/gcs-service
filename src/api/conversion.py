@@ -42,7 +42,8 @@ from lxml import etree
 from src.api.admission import AdmittedRequest
 from src.api.wire import civic_xml, gml_xml, pidf_xml
 from src.api.wire.civic_xml import DroppedElement, ParsedCivic
-from src.engine.models import Candidate, CivicAddress, Position, SsapGisRecord
+from src.engine import places
+from src.engine.models import Candidate, CivicAddress, LocationType, Position, SsapGisRecord
 from src.engine.scoring_registry import forward_scorer, reverse_scorer
 from src.geocode import candidates as candidate_identification
 from src.geocode import response_assembly as forward_assembly
@@ -89,12 +90,34 @@ def geocode(admitted: AdmittedRequest) -> ForwardConversion:
         for item in parsed.dropped:
             log.info("Dropped %s=%r: %s", item.element, item.value, item.reason)
 
+    # Resolved BEFORE decision 127's place test, not after, so a service with
+    # no scorer injected answers 454 on every conversion exactly as before —
+    # including one whose query names an unknown place. 454 says the service
+    # cannot convert at all; letting the place test answer 468 first would
+    # make a misconfigured service look healthy for one class of query.
+    score = forward_scorer()
+
     snap = provisioning.snapshot()
+
+    # Decision 127 (§15.1 step 4a) — a query naming a county or community
+    # this data holds nowhere is refused before anything is scored. The
+    # refusal is an empty candidate list, not a new exception or status:
+    # both route handlers already turn "no candidates" into 468, or 307 where
+    # GCS_REFERRAL_URI is set, with decision 114's fixed body. Reusing that
+    # path is what keeps this refusal indistinguishable on the wire from
+    # every other §6.4 path, which §3.6's no-coverage-concept reading
+    # requires. The reason — which field, which value — goes to the log
+    # only.
+    refusal = places.unknown_place(parsed.civic, snap.places)
+    if refusal is not None:
+        log.info("Decision 127 refusal (unknown place): %s", refusal)
+        return ForwardConversion(candidates=[], query=parsed.civic, dropped=parsed.dropped)
+
     found = candidate_identification.identify(
         parsed.civic,
         ssap=snap.ssap,
         rcl=snap.rcl,
-        score=forward_scorer(),
+        score=score,
         min_match_score=runtime_state._min_match_score,
         offset_m=runtime_state._rcl_offset_m,
         endpoint_margin_m=runtime_state._rcl_endpoint_margin_m,
@@ -149,15 +172,28 @@ def forward_document(answer: ForwardAnswer, admitted: AdmittedRequest) -> str:
 
 
 def forward_record_document(
-    candidate: Candidate, answer: ForwardAnswer, admitted: AdmittedRequest
+    candidate: Candidate,
+    answer: ForwardAnswer,
+    admitted: AdmittedRequest,
+    house_number: Optional[int] = None,
 ) -> str:
     """§8.2 — the full matched record, civic AND geodetic.
 
     This is what makes the enhanced interface answer the question §8.1 cannot: a
     client that queried "101 Main St" and matched "101 Mayne St" sees the
     substitution by diffing this record against its query (decision 11).
+
+    `house_number` is the query's Add_Number, threaded in by the caller that
+    holds the ForwardConversion (decision 128). Only _record_civic decides
+    whether it is used — for a rung-2 candidate it is; for every other
+    candidate it is ignored. Passed as a value rather than the whole query so
+    this function's contract stays "render this candidate", not "re-derive
+    from the request": the one fact decision 128 needs is the number the
+    rung-2 position was interpolated from, and nothing else in the query
+    belongs on a matched record. Defaulted to None so a caller that omits it
+    gets the pre-128 record rather than an error.
     """
-    payload: list[etree._Element] = [civic_xml.build(_record_civic(candidate))]
+    payload: list[etree._Element] = [civic_xml.build(_record_civic(candidate, house_number))]
     payload.append(
         gml_xml.answer_geometry_element(
             position=answer.position,
@@ -172,19 +208,47 @@ def forward_record_document(
     )
 
 
-def _record_civic(candidate: Candidate) -> CivicAddress:
+def _record_civic(candidate: Candidate, house_number: Optional[int] = None) -> CivicAddress:
     """The civic address of the record a forward candidate matched.
 
-    An address point holds one outright. A centerline holds two attribute sets
-    and §11.3 makes the side the selector, so a rung-2 candidate reports the
-    side its interpolation landed on. A rung-3 candidate chose no position and
-    therefore no side, and reports only the unsided street elements.
+    An address point holds one outright, house number included. A centerline
+    holds two attribute sets and §11.3 makes the side the selector, so a
+    rung-2 candidate reports the side its interpolation landed on. A rung-3
+    candidate chose no position and therefore no side, and reports only the
+    unsided street elements.
+
+    Decision 128 — a rung-2 candidate also reports the query's Add_Number as
+    HNO. The position was computed FROM that number, and rung 2 is reached
+    only when it lies within the matched side's asserted range (§7.2), so
+    echoing it reports the input the answer was derived from; it is not a
+    guess. Without it §8.2's diff (decision 11) showed a substitution that
+    never happened — a client that asked for 2800 Del Rio Drive saw a match
+    with no house number at all.
+
+    The test is "a side was chosen AND the tier is INTERPOLATED_POINT", both
+    halves, rather than either alone. Today every sided RCL candidate is a
+    rung-2 one (candidates.rcl_candidates sets `side` only where
+    interpolation placed it), so the tier check is redundant in practice —
+    and kept, because decision 128 is scoped to rung 2 by name, and a future
+    sided candidate of some other tier must not silently inherit a number it
+    did not interpolate from. Rung 3 (no side) and SSAP (the record's own
+    number) never reach the house_number branch.
+
+    Only Add_Number. HNS, HNP and the other house-number parts of the query
+    are not echoed: §7.2's interpolation never compared them with anything,
+    so a record asserting them would assert a match that was not tested.
+    (civic_for_side still copies the record's OWN AddNum_Pre from
+    AdNumPre_L/R as it always has; decision 128 changes nothing about what
+    the record carries, only adds the number the position came from.)
     """
     record = candidate.record
     if isinstance(record, SsapGisRecord):
         return record.civic()
     if candidate.side is not None:
-        return record.civic_for_side(candidate.side)
+        interpolated = candidate.location_type is LocationType.INTERPOLATED_POINT
+        return record.civic_for_side(
+            candidate.side, house_number=house_number if interpolated else None
+        )
     return record.civic_shared()
 
 

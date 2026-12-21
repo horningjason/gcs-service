@@ -17,7 +17,10 @@ uses. This module has no dependency on state notifiers or metrics.
 
 Unlike LVF there is no boundary layer and no coverage derivation: the GCS is
 not provisioned with service boundary layers, has no coverage region, and
-derives none (spec §3.3, §3.6, decision 4).
+derives none (spec §3.3, §3.6, decision 4). Decision 127's held place names
+(GisSnapshot.places) are not a coverage region either: they are the names the
+two address layers already carry, read once per load, with no geometry
+attached — see src/engine/places.py.
 
 It also triggers src/gis/field_stats.py's recompute after every (re)load —
 the §6.5/§10.6 deployment-discriminative-weight measurement described
@@ -68,6 +71,7 @@ from typing import Any, Callable, Optional
 
 from i3_fe_core.gis import DatasetCache
 
+from src.engine.places import PlaceNames
 from src.gis import field_stats as gis_field_stats
 from src.gis import records as gis_records
 from src.gis.records import RCLRecord, SSAPRecord
@@ -82,17 +86,32 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class GisSnapshot:
-    """Everything one load produced. Never mutated; replaced whole."""
+    """Everything one load produced. Never mutated; replaced whole.
+
+    `places` is decision 127's held place names (src/engine/places.py),
+    built here rather than lazily on first request for the same reason the
+    index is: a request reads the snapshot once, and the names it is tested
+    against must come from the same load as the records it is scored
+    against."""
 
     ssap: list[SSAPRecord]
     rcl: list[RCLRecord]
     index: ReverseIndex
+    places: PlaceNames
 
 
 def build_snapshot(ssap: list[SSAPRecord], rcl: list[RCLRecord]) -> GisSnapshot:
     """Build (but do not publish) a snapshot. Tests install one directly with
-    monkeypatch.setattr(provisioning, "_snapshot", build_snapshot(...))."""
-    return GisSnapshot(ssap=ssap, rcl=rcl, index=ReverseIndex.build(ssap, rcl))
+    monkeypatch.setattr(provisioning, "_snapshot", build_snapshot(...)), and
+    get decision 127's place names with it — there is no second step a test
+    could forget, so a test's synthetic records are exactly the names its
+    queries are tested against."""
+    return GisSnapshot(
+        ssap=ssap,
+        rcl=rcl,
+        index=ReverseIndex.build(ssap, rcl),
+        places=PlaceNames.build(ssap, rcl),
+    )
 
 
 _snapshot: GisSnapshot = build_snapshot([], [])

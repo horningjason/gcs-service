@@ -262,6 +262,8 @@ Prior art confirms the shape is conventional rather than invented. Google’s Ge
 
 ***✔ Settled (Session 1):** The GCS is scoped to the ESInet in which it operates and the GIS data provisioned to it. It has no coverage region concept, does not recurse, and does not redirect on its own initiative. It serves geocodes and reverse geocodes from the data in front of it. Discovery of the correct GCS is an external concern (§3.6). There is no referral-only deployment mode.*
 
+***✔ Settled (Session 21, decision 127) — answering only from what it holds includes not substituting a place it holds for one it does not.** A query naming a county or community that appears nowhere in the provisioned data returns 468. This reads names from the data in front of the GCS; it is not a coverage region, and the sentence above stands. See §3.6 and decision 127.*
+
 *There is exactly one deployment mode — the converting service described above — and no local policy constrains the i3 contract: the enhanced resources are additive siblings (§3.9.2), the strict paths are byte-for-byte conformant either way, and §3.5/§3.9.4 describe operational states of that one mode rather than modes of their own. The former drafting note asking to enumerate deployment modes is discharged by there being nothing to enumerate.*
 
 ## 3.2 GIS Data Quality
@@ -294,7 +296,7 @@ STA-006.3 Table 4-1 lists RoadCenterLine and SiteStructureAddressPoint as Requir
 | RoadCenterLine (RCL)             | Required                           | Rungs 2 and 3. Not declared 3D-capable; Z present only if the provisioned geometry happens to carry it. See §16.   |
 | SiteStructureAddressPolygon      | Not listed (Recommended, MDS only) | Not used in v1. See §16 — polygon extent would give a defensible uncertainty region where a bare point gives none. |
 | 3D space / volume layer          | Does not exist                     | Future work. See §7.5 and §16.                                                                                     |
-| Service boundary layers          | Not listed for GCS                 | Not used. No coverage concept (§3.6).                                                                              |
+| Service boundary layers          | Not listed for GCS                 | Not used. No coverage concept (§3.6). Decision 127 reads place names from the address layers, not a boundary.     |
 
 ***✔ Settled (Session 16, decision 119) — rung 1 requires a house number in the QUERY, not merely in the record.** The rung column above now says so. Rungs 2 and 3 were always distinguished by whether there is a house number to interpolate; rung 1 was written as though it were distinguished only by layer, and it is not. An address point's identity is its house number (decision 69, which is why `Add_Number` is a gate rather than a scored term), so a query supplying none — or supplying one decision 63 dropped — has nothing for rung 1 to be an answer to, and the ladder begins at rung 2. See §6.1 and decision 119.*
 
@@ -323,6 +325,8 @@ The GCS holds its GIS data in memory and hot-reloads it on change (§3.3), via `
 i3 §4.5 requires gcsReferralUri to be present whenever conversion does not succeed, and lists 307 Temporary Redirect among the status codes. It specifies no mechanism by which a GCS determines that it is not authoritative for a location, and no mechanism by which it discovers the URI of a GCS that is. There is no LoST-Sync analog for the GCS and no GCS forest guide.
 
 ***✔ Settled (Session 1):** Discovery is not the GCS’s problem. A client locates the authoritative ESInet using LoST against the ECRF, and thereby learns enough about that ESInet to reach its services. The GCS answers from its own provisioned data. Consequently the GCS has no coverage region, derives none, exchanges none, and cannot distinguish **“no such address”** from **“not my jurisdiction”** — it does not need to.*
+
+***✔ Settled (Session 21, decision 127) — this stands, and decision 127 does not contradict it.** The GCS refuses a query that names a county or community absent from its own provisioned data, rather than answering it with a place it does hold. That is a test against the names in its data, not a coverage region: no boundary is held, derived or exchanged, no judgment is made about which GCS is authoritative, and the refusal is the same 468 (or §3.6.2's 307) as every other conversion failure, so “no such address” and “not my jurisdiction” remain indistinguishable on the wire.*
 
 ### 3.6.1 The Specified Discovery Path
 
@@ -519,6 +523,8 @@ The adjacent case is more dangerous and is allowed for the same reason: an HNO i
 
 ***✔ Settled (decision 82, supersedes 81) — no A1/Country gate; §6.2's rule stands unamended for administrative fields.** Decision 81 briefly made A1 and Country pre-scoring exact-match candidate-set gates; decision 82 reverts that before implementation. Against a single-state data export, a hard A1 gate empties the candidate set for a caller who names the wrong state — a real border scenario (Fargo/Moorhead, Pembina at the Canadian line), and decision 80's Lincoln-for-Bismarck caller at the state level — turning a query the weighted terms would have answered correctly into a 468. A1 and Country remain weighted terms, compared as binary exact-match after normalization rather than by edit distance; see §6.5 and decision 82. The only candidate-set gates are Add_Number (decision 69) and UnitValue (decision 75), where a differing value names a different building, not a caller's administrative confusion.*
 
+***✔ Settled (Session 21, decision 127) — the unknown-place test is not a candidate-set gate.** Where the query names a county or community the provisioned data does not hold, the request ends in 468 before any record is scored. Like decision 119, this decides whether the question can be answered here at all, not which records may answer it, so the sentence above — Add_Number and UnitValue are the only candidate-set gates — is unchanged. It does narrow decision 82's border-caller protection: a caller naming a town across the line that the data does not hold is now refused. See decision 127, Costs.*
+
 ***✔ Settled (Session 16, decision 119) — rung APPLICABILITY is not candidate narrowing, and this rule does not reach it.** Where the query supplies no usable `Add_Number` — none sent, or one decision 63 dropped — the SSAP pass returns nothing and the scorer is not called against a single address point. That is not the filter decision 61 abolished and not the administrative gate decision 82 declined: both of those govern which RECORDS may answer a question this rung can answer, and this governs whether the rung can answer the question at all. An address point's identity is its house number — decision 69's own premise — so with no house number in the query every position rung 1 could return asserts an element the caller never supplied and the service has no basis to choose among. Decision 69 and decision 119 are two halves of one rule: 69 governs which records answer a house-number query, 119 governs whether there is a house-number query to answer. §6.2's "discards nothing unseen" property is untouched, because nothing is discarded — no rung-1 candidate set exists to discard from.*
 
 *Two exclusions are not part of this rule and remain in force. §3.4's temporal filter is a correctness test, not a narrowing one — a record outside its Effective/Expire window is wrong rather than merely unlikely, and is excluded before scoring. `GCS_MIN_MATCH_SCORE` (§6.4) applies after every record has been scored, so it discards nothing unseen — this set, everyone who cleared the floor, is what the i3-improved interface returns and what candidate identification hands onward without further narrowing. See decision 118 (§6.3) for the narrower question of which of THOSE survivors get to compete for the i3 interface's single collapsed answer — a separate concern from admission, settled at response assembly rather than here.*
@@ -540,6 +546,8 @@ The adjacent case is more dangerous and is allowed for the same reason: an HNO i
 ***✔ Settled (Session 11, editorial — the enumeration the drafting note asked for, as implemented):** Every path to zero candidates maps to 468, and no coverage test distinguishes them (§3.6.2). The paths: the searched layers hold no record in force at the request instant (§3.4); no record clears `GCS_MIN_MATCH_SCORE` after scoring; every clearing record is disqualified by decision 71's street-name gate; every surviving record is unlocatable (decision 55 — no usable geometry); a house-number query matches no SSAP identity (decision 69) and falls within no segment's asserted range; or §6.3's ambiguity test fails beyond tolerance. A consumer cannot tell these apart — so the implementation does not distinguish them either, beyond the log.*
 
 ***✔ Settled (Session 16, decision 119) — one new path, joining the list above rather than qualifying it.** A query with no usable `Add_Number` against a street carrying address points but no RoadCenterLine record now yields 468, where it previously returned one of those address points. It is a provisioning defect — RoadCenterLine is Required for the GCS under STA-006.3 Table 4-1, so a street with address points and no centerline should not exist — and returning a house number the caller never supplied is not the better answer to it. Like every other path here it is indistinguishable on the wire, and decision 114's fixed body field does not change that.*
+
+***✔ Settled (Session 21, decision 127) — one further path.** A query that supplies an A2 held nowhere in the provisioned data, or supplies community values of which none is held, yields 468 before candidate identification. Indistinguishable on the wire like the rest, and not a coverage test: it reads the names in the GCS's own data (§3.6).*
 
 ***✔ Settled (Session 14, decision 114):** As of this session 468 does carry a body field, but it does not reopen the sentence above: the field's value is fixed and identical across every path listed here, never the path-specific internal reason. A consumer still cannot tell these apart from the response alone — only whether a result was derivable at all.*
 
@@ -563,9 +571,13 @@ The adjacent case is more dangerous and is allowed for the same reason: an HNO i
 
 ***✔ Settled (decision 80, supersedes 77) — Community is a weighted term with a bounded mismatch penalty, not a qualification gate.** Decision 77's hard gate (matchScore forced to 0 on a disqualifying Community mismatch) is reverted: a caller confident of the street address but unsure of the administrative community name may legitimately name the wrong town (e.g. "Lincoln" for an address actually in Bismarck) without being wrong about the address itself, and a hard gate excluded that caller's true match entirely rather than merely ranking it lower. Community returns to decision 76's ordinary weighted-average treatment for qualifying values. For a candidate whose Community fails decision 77's original test (not Soundex-equivalent AND below `_COMMUNITY_QUALIFY_MIN_EDIT_SIM`), the Community term's similarity is clamped as a ceiling to `_COMMUNITY_MISMATCH_SIMILARITY_CAP` (0.15) rather than the natural Soundex/edit-distance blend — a `min()`, so a pair the blend already scored lower than the cap keeps its lower value. On RCL, the cap applies after §7.2 side selection, so side choice runs on the uncapped blend and the cap, the reported score, the weight, and the field lookup all commit to the same side. A record with no resolvable Community value is unaffected by either the qualifying path or the cap: sparseness costs score, not candidacy (decision 61). A dedicated sweep found the cap mechanism cannot meaningfully lower a wrong_community score at any value tested (mean 91.63-92.18 across cap 0.0-0.50, 100% still clearing GCS_MIN_MATCH_SCORE) — Community is one of seven averaged terms, so even zeroing it leaves the other six, which score 100 in a wrong-community pair by construction, dominating the result. The cap is retained as a genuine improvement in kind over the old gate (a caller naming the wrong town is no longer categorically excluded) but does not deliver a wrong_community score materially closer to the admission floor; see decision 80 and Appendix C item (d) for the open question of a whole-score penalty as a further step.*
 
+*Decision 127 (Session 21) bounds this callout's caller: “Lincoln” for Bismarck is served because Lincoln is a place the data holds. A community named in the query that the data holds nowhere ends the request in 468 before scoring, so the cap governs only held-but-wrong communities. Decision 86's whole-score decline is unaffected.*
+
 ***✔ Settled (decision 72) — similarity is a Soundex/edit-distance blend for free-text fields.** The per-field similarity for hand-typed name fields (Street Name, Street Type, Street Direction, Community, County) is an equal blend of normalized edit-distance similarity and a binary Soundex comparison, with an exact match short-circuiting at the ceiling before either runs. Pure edit distance overcredits short unrelated names — "Del Rio" vs. "El Paso" scores 42.9% on character operations alone despite sharing no sound — and no editorial weight can correct that, because the inflation is inside the field score itself. Country and A1 are excluded from the blend (edit distance only): they are 2-3 character controlled-vocabulary codes, not names a caller misspells, and Soundex on a two-letter token is noise. Decision 82 resolves the categorical question fully: Country and A1 (and the directionals) are compared as binary exact-match after normalization, out of edit distance entirely; A2 stays in the blend as hand-typed. Appendix C.4 Q30 is closed.*
 
 ***✔ Settled (decision 82, supersedes 81) — three comparison classes, and every civic element belongs to exactly one.** This decision closes the per-field comparison-mechanism questions as a set rather than one field at a time. **(1) Identity gates** — Add_Number (decision 69) and UnitValue (decision 75), unchanged: a differing value names a different building. **(2) Controlled-vocabulary binary terms** — St_Dir, A1, and Country: exact match after normalization scores 1.0, anything else scores 0.0; weighted terms in the average, never gates. No edit distance and no Soundex — string similarity on a closed vocabulary is not just unhelpful but actively wrong: measured against the live similarity code, "NE" vs. "NW" scored 0.889 under the blend (NORTHEAST and NORTHWEST are edit-similar and Soundex-identical, both N632), near-full credit for opposite quadrants, and "SD" vs. "ND" scored 0.50 on one shared character (Q30's original complaint). Binary scores both at 0. This matches the PostGIS TIGER geocoder's practice: parsed pre/post directionals are compared as discrete categorical attributes with a fixed penalty on mismatch, with soundex/levenshtein fuzzy matching reserved for street names and places. **(3) Hand-typed name blend** — St_Name (with decision 71's qualification), St_Type, Community (with decision 80's cap), and A2: decision 72's Soundex/edit-distance blend, unchanged.*
+
+***✔ Settled (Session 21, decision 129, amends 72 and 78) — A2 is normalized before the blend.** Query and record A2 values are casefolded, stripped of punctuation and internal whitespace, and stripped of a trailing “county” before decision 72's blend runs, on SSAP and on both RCL sides. A wrong county no longer earns partial credit from the shared suffix (“Cass County” vs. “Burleigh County” scored 23.33; now 0), and “Cass” and “Cass County” score identically. Weight, discriminative factor and class are unchanged. The same normalization serves decision 127's county names.*
 
 *St_Dir remains ONE weighted term covering both directional slots (St_PreDir and St_PosDir), compared best-of-both-sides against the record: the query's directional is checked against both of the record's slots and the best result taken. A position swap — "Main Street North" spoken for a street formally named "North Main Street" — therefore scores full credit, deliberately: the caller named the right street in spoken order, the TIGER normalizer itself reassigns pre/post freely during parsing, and on a term weighted 8 of ~82 any graduated swap penalty would be invisible in the final score (decision 80's dilution lesson). A genuinely wrong directional ("N" for a street carrying only "S") scores 0.0 on the term — a real but bounded ranking cost, at most ~10 points off a perfect score, which drops the candidate below a directional-correct competitor without excluding it. Decision 81's gates are reverted before implementation: A1 and Country return to `_BASE_WEIGHTS` as ordinary weighted terms with the binary comparison above; no candidate-set filtering occurs on either field (see §6.2). Q30 is fully closed.*
 
@@ -644,6 +656,8 @@ The adjacent case is more dangerous and is allowed for the same reason: an HNO i
 ## 8.2 The i3-improved Interface
 
 ***✔ Settled (Session 1):** Returns the full matched PIDF-LO record per candidate — civic and geodetic together — not a bare geometry. A client that queried **“101 Main St”** and matched **“101 Mayne St”** can see the substitution by diffing the returned record against its query. Same for ReverseGeocode.*
+
+***✔ Settled (Session 21, decision 128) — a rung-2 record carries the query's house number.** An interpolated (`INTERPOLATED_POINT`) candidate's civic address includes the query's Add_Number as HNO, because the position was derived from it and rung 2 is reached only when it lies within the matched side's range (§7.2). Without it, the diff above reports a substitution that did not happen. HNS and other house-number parts are not echoed; rung 3 carries no HNO; SSAP candidates carry the record's own.*
 
 ## 8.3 PIDF-LO Construction
 
@@ -832,6 +846,20 @@ GEOCODE(request):
      rather than failing. Precision degradation is carried by
      uncertainty (§7.4), never by rejection.                 (§5)
 
+  4a. Place applicability, once per request, before any scoring:
+      normalize (casefold; drop punctuation and internal whitespace;
+      for A2 also drop a trailing "county") and test each supplied
+      value against the names held in the provisioned data —
+      exact after normalization, or transposition-aware edit
+      similarity >= _PLACE_KNOWN_MIN_EDIT_SIM (0.75). No Soundex.
+        - A2 supplied and not held                     -> 468.
+        - Any of A3/A4/Post_Comm supplied, none held   -> 468.
+      Held names: SSAP A2/A3/A4/Post_Comm and RCL A2/A3/A4/Post_Comm
+      on both sides, built once per load. An arm whose held set
+      is empty does not fire. Not a candidacy gate and
+      not a coverage test: the question cannot be answered from
+      this GCS's data, so no candidate is substituted.     (dec 127)
+
   ─── Stage 1: Candidate Identification (§6) ─────────────────────────
   5. Filter every layer to temporally-valid records.        (§3.4)
      There is NO progressive filter: every temporally-valid record is
@@ -854,6 +882,7 @@ GEOCODE(request):
             gated out.                                      (dec 75)
         No other field gates candidacy. A1, Country, Community,
         St_Dir, St_Type and A2 are weighted terms only.     (dec 80, 82)
+        (Step 4a's place test is not a candidacy gate.)     (dec 127)
      c. Score each surviving record (§6.5) -> SCORE_RECORD below.
      d. Disqualify (matchScore forced to 0, breakdown still reported)
         any candidate failing street-name qualification.     (dec 71, 73)
@@ -888,7 +917,8 @@ GEOCODE(request):
         ranked; the i3 interface returns the centroid with uncertainty
         sized to their extent (§3.7.3 minimise-maximum-error).
   11. Zero candidates by ANY path -> 468. No coverage test
-      distinguishes the paths.                              (§6.4, §3.6.2)
+      distinguishes the paths; step 4a's unknown-place
+      refusal is one more such path.        (§6.4, §3.6.2, dec 127)
 
   ─── Stage 2: Position Derivation (§7) ──────────────────────────────
   12. Rung 1 (SSAP): read the position off the record. Z by precedence
@@ -939,7 +969,8 @@ GEOCODE(request):
       except RFC 7459 confidence which travels inside the PIDF-LO.
       Coordinate order is lat/lon per RFC 5491 / GML.        (§8.1, §8.3)
   17. i3-improved:       200, ranked candidate list; per candidate the
-      full matched PIDF-LO record, the three-field model with per-field
+      full matched PIDF-LO record (a rung-2 record carries the
+      query's Add_Number as HNO, dec 128), the three-field model with per-field
       breakdown, tie disclosure, multi-location disclosure, the §10.31
       match type token, and Placement Method where present. (§8.2)
   18. Status codes: 200 derived; 307 + Location where GCS_REFERRAL_URI
@@ -992,6 +1023,8 @@ SCORE_RECORD(query, record):                                (§6.5)
         before either runs.                                  (dec 72)
         Edit distance is Damerau-Levenshtein restricted to adjacent
         transpositions, everywhere it is used.               (dec 74)
+        A2 is normalized first: casefold, drop punctuation and
+        internal whitespace, drop a trailing "county".   (dec 129)
 
   Street-name qualification (applied within class 3):        (dec 71)
     Where both sides assert a street name, the candidate is
@@ -1294,6 +1327,8 @@ Decisions reached in working sessions, with the reasoning that produced them. Th
 **Decision:** GCS is scoped to its ESInet and its provisioned data. No coverage region, no recursion, no redirection on its own initiative.
 
 **Reasoning:** Discovery is the ECRF’s and S/AL’s job. Collapses coverage derivation, referral topology, and loop prevention out of the document entirely.
+
+**Amended by decision 127 (Session 21):** still no coverage region. The GCS now refuses a query naming a county or community absent from its own provisioned data rather than substituting one it holds; that reads the data in front of it and derives no region.
 
 ### 5 — §3.6.2
 
@@ -1743,6 +1778,8 @@ A digit-leading street name is identity-bearing in the same sense Add_Number is 
 
 **Reasoning:** Unlike Community, A2 is rarely the caller's primary identifying element — operational experience is that callers lead with a street address, a community name, and sometimes a state, not a county. Decision 66's `populated()` restriction already means A2 only enters scoring when supplied, so the exposure to a mismeasured A2 is small in practice regardless of gate or no gate. Building and maintaining a second gate (its own threshold constant, its own qualification logic, its own test coverage) is not justified against a field with low query-population frequency. If usage patterns are later found to differ from this assumption, this diagnosis is preserved here to resume from rather than re-derive.
 
+**Amended by decisions 127 and 129 (Session 21):** A2 is still not a candidate gate. Decision 127 refuses a query whose A2 is held nowhere in the data — a test of the query against the data, before scoring, not of a record against the query. Decision 129 normalizes A2 before the blend.
+
 ### 79 — §6.5 (measured, deprioritized)
 
 **Decision:** St_Type is evaluated for the same weight-increase fix that failed for Community/A2, using a real sweep against the wrong_st_type variant (250 pairs, donor selected to differ from the target in both normalized form and Soundex, same construction as decision 71's street-name gate test). A qualification gate mirroring decisions 71/77 is NOT built for St_Type. St_Type remains an ordinary decision-66 weighted-average field at its current base weight (12.0).
@@ -1758,6 +1795,8 @@ A digit-leading street name is identity-bearing in the same sense Add_Number is 
 A dedicated sweep (`tools/community_cap_sweep.py`, 250 wrong_community pairs, cap values 0.0/0.15/0.30/0.50) was run to select the cap value and returned a negative result the decision record should state plainly: **the cap mechanism cannot deliver a materially lower wrong_community score at any value.** Even at cap 0.0 — a wrong-community candidate contributing literally zero on that term — the mean wrong_community score was 91.63, and 100% of the 250 pairs still cleared `GCS_MIN_MATCH_SCORE` (60.0). Moving the cap from 0.0 to 0.50 shifted the mean by only 0.55 points (91.63 → 92.18), because Community is one term of a renormalized seven-term average and the other six terms score 100 in a wrong_community pair by construction — zeroing one term of seven still leaves roughly six-sevenths of the ceiling. The 0.30 and 0.50 sweep rows are arithmetic no-ops rather than informative data points: the uncapped non-qualifying-Community similarity in this sample never exceeds 0.2143, so any cap at or above that value never actually clamps anything. A second finding narrows the mechanism's reach further: 50 of the 250 wrong_community pairs are real different ND towns that nonetheless pass decision 77's own qualification test (Soundex collision or sufficient edit similarity) — no cap value, however aggressive, can affect a pair the qualification test itself does not flag as mismatched.
 
 Given this, the cap is retained rather than removed — it is a genuine, verified improvement in *kind* over decision 77 (a caller who names the wrong adjacent town due to genuine uncertainty is no longer categorically excluded, which was this decision's actual goal), and 0.15 is set as its value because the sweep shows no value in the tested range does meaningfully better or worse within the range that actually clamps anything (0.0 vs 0.15 differ by 0.02 points of mean). What the cap does **not** deliver, and what a future reader should not assume it delivers, is a wrong_community score meaningfully closer to `GCS_MIN_MATCH_SCORE` than a true match — that would require a mechanism operating on the whole matchScore after the weighted average (a multiplicative penalty applied post-average, rather than a per-term clamp folded into it), which this decision does not implement and which remains open — see Appendix C item (d).
+
+**Amended by decision 127 (Session 21):** the cap governs a community the data holds. A community named in the query that the data holds nowhere ends the request in 468 before scoring; decision 80's own case (“Lincoln” for Bismarck) is unaffected.
 
 ### 81 — §6.2, §6.5 (resolves Q30 for A1/Country)
 
@@ -1776,6 +1815,8 @@ Direct verification against the currently loaded ND export (decision 68) found A
 **Reasoning:** Three findings converged. First, measured against the live similarity code, the Soundex/edit-distance blend is actively wrong on closed vocabularies: "NE" vs. "NW" scores 0.889 — NORTHEAST and NORTHWEST are edit-similar and share Soundex code N632 — giving near-full credit to opposite quadrants, worse than Q30's original "SD" vs. "ND" = 0.50 complaint. A binary comparison scores both at 0, which is the honest answer for values a caller selects from a closed set rather than spells. Second, prior art: the PostGIS TIGER geocoder parses pre- and post-directionals into discrete attributes and rates them categorically with small fixed penalties, reserving soundex/levenshtein for street names and place names — no production geocoder fuzzy-matches direction words or state codes, and none computes compass geometry for them (an approach considered and rejected here as precision that decision 80's dilution analysis shows the seven-term average cannot express anyway). Third, decision 81's gates fail decision 80's own test: a hard A1 gate against a single-state export empties the candidate set entirely for a caller who names the wrong state — a live scenario for this deployment (Fargo across the river from Moorhead MN; Pembina on the Canadian border) and exactly the confidently-wrong-about-administrative-geography caller decision 80 protected at the community level. The gate converts a query the remaining terms would have answered into a 468 hard failure; the binary weighted term prices the mismatch honestly (0, not 50) while keeping the candidate rankable. In the currently loaded export, A1 and Country carry discriminative factor 0.0 (decision 68), so their terms cost nothing today regardless — the correction is to the mechanism, for portability, not to current behavior.
 
 The swap-scores-full-credit choice is deliberate rather than defaulted: the existing best-of-both-sides comparison already handles the common caller error (formal "North Main Street" spoken as "Main Street North"), a graduated swap penalty on a weight-8 term of an ~82-weight denominator would move the final score by well under a point, and splitting St_Dir into two independent terms would double the concept's denominator weight while re-creating the cross-slot mismatch problem the best-of-sides comparison exists to solve. The field stays one term. This decision, together with 69/75 (gates), 71/72/73/74 (name blend), and 80 (Community cap), completes the per-field comparison-mechanism taxonomy — the remaining §6.5 open items are tuning constants only (Appendix C item (d)), not mechanisms.
+
+**Amended by decision 127 (Session 21):** the border-caller protection above is narrowed. A caller who names a town across the state line is still served where that name is in the provisioned data (the parent holds Fairview, Sidney and Lemmon as postal communities), and refused with 468 where it is not (“Moorhead” for a Fargo address). Accepted deliberately; see decision 127, Costs. A1 and Country remain binary weighted terms and the three comparison classes are unchanged: decision 127 tests the query against the data, not against a record. Decision 129 adds a normalization step to A2 within class (3).
 
 ### 83 — §10.6 (closes the GCS_GEOCODED_PLACEMENT_PENALTY tuning item)
 
@@ -1814,6 +1855,8 @@ The information that does separate them is already in use, and it is used by ran
 Two further considerations confirm the decline. The honesty concern the penalty was meant to address — a candidate reporting a high matchScore when one of the caller's assertions did not match — is already fully served: the per-field breakdown surfaces Community's depressed score on the enhanced interface, which is the entire reason the HERE `fieldScore` precedent was adopted in Session 3, so a consumer can see which field dragged a candidate down. A post-average multiplier would compress into one number information the interface already carries at full fidelity, and would do so lossily, since a single scaled score cannot say which field caused the scaling. Mechanically, the penalty would also add a fourth comparison-mechanism class two decisions after 82 closed the taxonomy at three, and would break the weighted-average invariant that §7.4, §8.2, and the enhanced-interface schema all state.
 
 St_Type is closed on the same reasoning rather than separately. Decision 79's finding — 87% of wrong_st_type pairs still clearing the threshold at 3x the base weight — has the identical shape, and the identical resolution: a caller who says "Main Avenue" for Main Street is served correctly when no Main Avenue exists, outranked correctly when one does, and refused correctly under §6.3 when the ambiguity is real.
+
+**Amended by decision 127 (Session 21):** the case analysis above assumes the caller's true address is in the provisioned data. Where the query names a county or community the data holds nowhere, it is not, and decision 127 refuses the request before scoring. The decline of a whole-score penalty stands for every query that passes. Separately, the third case (two wrong-community records tie and §6.3 returns 468) holds only where they genuinely tie, since decision 118 restricts §6.3 to the top-scoring tier; see decision 127's editorial finding.
 
 ### 87 — §7.2, §11.3 (adopts 67; resolves Q31)
 
@@ -2248,6 +2291,68 @@ There is no configuration variable. The lock path is derived from the data path,
 
 **Verification:** `tests/conformance/test_leader_gate.py`. It covers: leadership not assumed before the election runs; an election decided once with no re-contending; a worker that loses the lock being a non-leader; notifiers wired with the live gate; leader-only state LogEvents with NOTIFY fan-out kept on non-leaders; and GoingDown announced by the leader alone, before SIP stops, with shutdown continuing if the announcement raises. Contention cases drive a real second process against the real lock and skip where `fcntl` is absent: on Windows, 6 passed and 4 skipped (Session 20). They are unrunnable there, not unverified, the same posture `tests/security/` takes for gunicorn.
 
+### 127 — §3.1, §3.6, §6.2, §6.4, §15.1 (amends 80, 82, 86) — a query naming a county or community this GCS holds no record of returns 468; the GCS does not substitute a place it holds for one it does not
+
+**Decision:** Before candidate identification, the query's administrative place names are checked against the place names the GCS's own provisioned data holds. Where the query names a county, or names a community, that the data does not hold, the request ends in 468 (307 where `GCS_REFERRAL_URI` is set, as for every conversion failure, §3.6.2) on both interfaces, strict and enhanced. Nothing is scored.
+
+1. **What is checked.** A2, where the query supplies it. Community, where the query supplies any of A3, A4 or Post_Comm — the fields decision 76's cascade reads. The community arm passes if *any* supplied community value is known, so a caller who gives an unrecognised township as A3 alongside a recognised Post_Comm is not refused. The rule fires when A2 is supplied and unknown, or when at least one community value is supplied and none is known. A query that names neither is unaffected. A1, Country, A5 and MSAGComm play no part: the scorer does not read A5 or MSAGComm (decision 76), and A1/Country stay as decision 82 left them.
+2. **What "held" means.** The county names are every SSAP `A2` and every RCL `A2_L`/`A2_R`. The community names are every SSAP `A3`, `A4`, `Post_Comm` and every RCL `A3_L/R`, `A4_L/R`, `Post_Comm_L/R`. Both sets are built once per load, alongside decision 125's snapshot, from every record loaded; §3.4's temporal filter stays a per-request test on records. **An arm whose held set is empty does not fire**: data that provisions no county names at all cannot be said to lack the caller's county, and refusing every query that names one would be a provisioning defect turned into an outage.
+3. **The membership test.** Both sides are normalized first — casefolded, punctuation and internal whitespace removed, and for A2 a trailing "county" stripped (the same normalization decision 129 applies in scoring). A query value is known if it equals a held name exactly after normalization, or reaches `_PLACE_KNOWN_MIN_EDIT_SIM` (0.75) transposition-aware edit similarity (decision 74's primitive) to any held name. **No Soundex.** This is deliberately not `_community_qualifies`: see Reasoning.
+
+**Where it sits.** Step 4a of §15.1, after structural conformance and before candidate identification. It is an applicability test on the *query*, the same kind of thing decision 119 is: it decides whether this GCS can answer the question at all, not which records may answer it. It is not a candidate-set gate, so §6.2's statement that the only candidate-set gates are Add_Number and UnitValue stands, and decision 82's three comparison classes, which classify how a query element is compared with a record, are untouched — this compares a query element with the data as a whole.
+
+**Reasoning — the defect.** Found from the i3 demo portal against the lab child ESInet (central ND: Burleigh, Morton, McLean, Mercer, Oliver; no Cass County record at all). A query for 1717 4th Street North, Fargo, Cass County returned 200 on the strict interface with a Bismarck address point at confidence 69.3; with A2 omitted, the same point at 72.7. 405 12th Avenue South, Fargo returned 405 12th Avenue NW, Mandan, at 61.5. In the child data, 4,372 Fargo address points share a house number and street name with a Mandan point, so this is a large class, not a curiosity. Each wrong answer is exactly what the scorer is designed to produce: Add_Number and the street match, Community is capped at 0.15 (decision 80), A2 scores low but is one weighted term of seven (decision 78), and the remaining terms carry the candidate past `GCS_MIN_MATCH_SCORE`.
+
+**Why scoring could not fix it, and why decision 86 does not apply.** Decision 86 declined any whole-score penalty because "the two populations are identical in the data": a caller who names the wrong town for an address the GCS holds, and a genuine wrong-town false positive, have the same field-score shape. That is true, and it remains true for every query this decision lets through. Its case analysis, though, assumes the caller's true address is somewhere in the provisioned data. An out-of-area query breaks that premise: the correct record does not exist in this GCS, so whatever the scorer ranks first is wrong by construction. No per-candidate quantity can see this, because the evidence is an absence — the caller named a place the data never mentions. The data as a whole does carry that information, and this decision reads it there.
+
+**Why this is not a coverage region (§3.1, §3.6).** The GCS still derives no coverage region, holds no boundary, makes no judgment about which GCS is authoritative, and still cannot tell "no such address" from "not my jurisdiction" on the wire — both are the same 468 (decision 114's fixed body). It looks only at the names in the data in front of it, which is §3.1's own principle: it serves geocodes from the data it holds. What changes is that it no longer substitutes a place it holds for one the caller named and it does not hold.
+
+**Why this test and not `_community_qualifies`.** Measured in Session 21 against the lab release data (child: 13 county names, 109 community names; parent: 65 and 1,037), using out-of-area names (each dataset's names absent from the other) for false accepts and seeded single-edit typos of in-area names for false rejects:
+
+| Rule | Out-of-area names accepted against the child set | Typos of in-area names rejected |
+|---|---|---|
+| `_community_qualifies` (Soundex OR edit ≥ 0.5), no normalization | 344 of the parent's 979 out-of-area names passed the child set; 51 of 52 parent-only counties passed via the shared " County" suffix (Cass County ↔ Mountrail County at 0.500) | bare in-area counties rejected (3 of 13 child, 23 of 65 parent) |
+| Soundex AND edit ≥ T (0.70–0.85), normalized | 0–0.2% of 498 parent-only communities; 0 of 51 counties | 54–64% at T 0.70–0.80, 67–82% at 0.85 (most rejects fail Soundex outright: "Bismack", "Burleih") |
+| **Edit ≥ 0.75 alone, normalized (adopted)** | **0.8% of 498 communities; 0 counties** | **0–3.1%** |
+
+`_community_qualifies` answers a pairwise question — does this query value resemble this one candidate's — and its loose OR is tuned for that. Asked whether a value resembles *any* of hundreds of names, it almost always finds a lookalike (Minot passed via Makoti, Williston via Wilton), and the false-accept rate grows with the size of the set. Soundex failed both ways: OR let chance phonetic collisions through, and AND rejected any typo that changed one consonant. Edit similarity alone at 0.75 separated the populations: no county false accepts under any rule tested once normalized, no fixture value rejected, no regression golden changing status. The child→parent direction measured 8% at 0.75 on a sample of only 25 names, too small to read much into. `_PLACE_KNOWN_MIN_EDIT_SIM` is recorded as measured, not tuned; the typo sample was uniform random edits rather than a keyboard model, which overstates first-letter and sound-changing typos, so 3.1% is a ceiling rather than an estimate.
+
+**Costs, accepted.**
+
+1. **Decision 82's border caller.** Decision 82 declined an A1 gate partly to protect a caller who names a town across the state line ("Moorhead" for a Fargo address). Where that name is not in the data, this decision now refuses that caller with 468. Accepted deliberately: a 468 tells the call-taker to re-enter the address, while a confident answer in the wrong town may not be noticed until a unit is en route. The exposure is smaller than it looks: the parent data already carries Fairview, Sidney and Lemmon as postal community names, so those callers are still served.
+2. **Typos.** Up to ~3% of single-edit typos of a real in-area name may now 468 where they previously matched.
+3. **Straddling segments.** A centerline on a county line carries the neighbouring county in one side's A2, so the lab child's county set includes several neighbours (Ward, Stark, Kidder and others). A query naming one of those counties passes the A2 arm on the child. The community arm still applies where a community is supplied. Not compensated for: the county name genuinely is in the data.
+
+**Editorial finding — decision 86's third case.** Decision 86 argued that where the data holds the same address in two wrong communities, both tie and §6.3 returns 468. Since decision 118 narrowed §6.3's spread test to the top-scoring tier, that holds only when the two genuinely tie. In this session's reproduction they did not (St_Dir differed), so the strict interface returned the leader. Recorded here rather than as its own decision because no behaviour is being decided: 86's third case is narrower than written, and this decision removes the out-of-area half of the exposure.
+
+**Not changed.** Scoring (except decision 129's A2 normalization), the decision 80 cap, decision 71's street-name qualification, §6.3, and the rung ladder. A caller who names a wrong town that *is* held — decision 80's "Lincoln" for Bismarck — is served exactly as before.
+
+**Verification:** `tests/conformance/test_places.py` (34 tests): normalization, name-set building, the 0.75 floor, the refusal rule including the empty-arm and Post_Comm-held cases, and HTTP 468/307/200/454 through the real scorer. The scorer is resolved before the place check, so a GCS with no scorer registered still returns 454 (§8.4's internal-error code) rather than 468. New regression cases FWD-UNKNOWN-PLACE-STRICT-001, FWD-UNKNOWN-PLACE-ENH-001 and FWD-UNKNOWN-A2-001 seed as 468. Against the lab release data (tolerance 100): all 12 Fargo queries (1717 4th St N and 405 12th Ave S; A3+A2, A3 only, A2 only; strict and enhanced) return 468 on the child in 4–10 ms and 200 in Fargo on the parent; Mandan, Bismarck and Lincoln return 200, and "Lincoln" for a Bismarck address still returns Bismarck first. This closes the one gap Part 1b left: Bug 1 had been measured only under the Soundex-AND rule.
+
+### 128 — §8.2 (corrects a code docstring's reading of §11.2) — an enhanced-interface rung-2 answer's civic address carries the query's house number
+
+**Decision:** On the i3-improved interface, a rung-2 (interpolated, `INTERPOLATED_POINT`) candidate's returned civic address includes the query's `Add_Number` as HNO. Only Add_Number: HNS, HNP and any other house-number part are not echoed, because §7.2's interpolation never compared them with anything. A rung-3 candidate carries no HNO (it chose no position). An SSAP candidate carries the record's own, as before. The strict interface is unaffected (§8.1 returns no civic at all), as is ReverseGeocode.
+
+**Reasoning:** The rung-2 position was computed *from* that number, and rung 2 is reached only when it falls within the matched side's asserted range (§7.2). Echoing it reports the input the answer was derived from; it is not a guess. Omitting it made §8.2's diff (decision 11) report a substitution that did not happen: a client that queried 2800 Del Rio Drive saw a matched record with no house number at all. Observed from the i3 demo portal, whose candidate list (civic included) comes from `/GeocodeEnhanced`.
+
+**Finding — the code cited §11.2 for the opposite of what it says.** `RclGisRecord.civic_for_side()` left Add_Number unset on the ground that "turning a position into a number is §11.2's inversion, not a field to copy". §11.2 governs ReverseGeocode, where the number must be synthesised from a projected position, and it settles that the synthesised number is *emitted*, not withheld, because `INTERPOLATED_POINT` labels it as derived. The forward direction needs no inversion at all: the caller supplied the number. The docstring is corrected alongside this decision.
+
+**Not changed:** RFC 5139 still gives HNO no way to mark itself approximate (the §11.2 / §16 gap). The enhanced interface carries that signal in `locationType`, as it already does for reverse.
+
+**Verification:** 5 tests in `tests/conformance/test_conversion_http.py` and one in `test_models.py`. Regression FWD-RCL-INTERP-ENH-001 gains HNO 324 (reseeded after review); new FWD-RUNG2-HNO-ENH-001 returns `INTERPOLATED_POINT` with HNO 2800. A rung-2 record still carries the RCL's own AddNum_Pre: that is a range-level attribute of the record, not a value echoed from the query, so this decision's limit does not reach it.
+
+### 129 — §6.5 (amends 72, 78) — A2 is normalized before decision 72's blend: case, punctuation and spacing folded, and a trailing "County" stripped
+
+**Decision:** Before A2 is compared, on SSAP and on both RCL sides, the query value and the record value are casefolded, stripped of punctuation and internal whitespace, and stripped of a trailing "county". The blend itself, A2's weight and its discriminative factor are unchanged. The normalization is the same one decision 127 applies to county names.
+
+**Reasoning:** Under decision 72's blend the shared " County" suffix alone earns a wrong county partial credit: "Cass County" against "Burleigh County" scored 23.33, against "Morton County" 26.92, while bare "Cass" against "Burleigh County" scored 3.33. A field's score should not depend on whether the caller typed a suffix every value shares. Normalized, both forms of a wrong county score 0, a right county scores 100 whether or not "County" was typed, and spellings like "LaMoure"/"Lamoure" (both present in the parent data) compare equal.
+
+**What it does not do:** it does not fix decision 127's defect. On the Fargo reproduction, both wrong-town candidates lose about 1.5 points and still clear `GCS_MIN_MATCH_SCORE`. It is an honesty correction to the A2 term, made now because decision 127 needs the same normalization.
+
+**Measured impact:** three of 43 regression goldens change (FWD-AMBIG-CANDIDATES-ENH-001, FWD-AMBIG-BISMARCK-ENH-001, FWD-DROPPED-HNO-ENH-001), all in trailing enhanced-interface candidates, by at most 2.31 points. Status, candidate count and order are unchanged, and no strict response changes. They are reseeded after review, not blind.
+
+**Verification:** 4 tests in `tests/conformance/test_scoring.py`. Regression diffs as measured: FWD-AMBIG-CANDIDATES-ENH-001 and FWD-AMBIG-BISMARCK-ENH-001 one trailing candidate each (A2 30.0 → 12.5), FWD-DROPPED-HNO-ENH-001 60 trailing candidates (largest matchScore drop 2.309); reseeded after review, no status, count, order or strict response changed. Suite after decisions 127–129: `pytest` 638 passed, 9 skipped; `tests/regression/` 47/47.
+
 # Appendix C — Open Tasks and Questions
 
 Working state carried between sessions. Emptied as items are resolved.
@@ -2632,6 +2737,12 @@ Soundex encodes letters only; a digit-leading street name's identity-bearing con
 
 
 # Appendix D — Document Change Log
+
+### Version 19 — December 2026
+
+**Change:** Added Appendix B decisions 127, 128 and 129. **127** (§3.1, §3.6, §6.2, §6.4, §15.1; amends 80, 82, 86): a query naming a county or community held nowhere in the provisioned data returns 468 before scoring, on both interfaces; new §15.1 step 4a and constant `_PLACE_KNOWN_MIN_EDIT_SIM` (0.75, measured). **128** (§8.2): an enhanced-interface rung-2 record carries the query's Add_Number as HNO; corrects `civic_for_side()`'s reading of §11.2. **129** (§6.5; amends 72, 78): A2 is normalized before decision 72's blend, with a trailing "County" stripped. Settled callouts added to §3.1, §3.6, §6.2, §6.4, §6.5 (two) and §8.2; amendment lines added to decisions 4, 78, 80, 82 and 86; §3.3's layer table, §15.1 steps 6b, 11 and 17, and SCORE_RECORD class (3) updated. Decision 86's third case is recorded as narrower than written since decision 118 (editorial, inside 127).
+
+**Rationale:** Session 21, from two defects reported off the i3 demo portal against the lab child ESInet (central ND, release data 2026-12-20). The child answered Fargo / Cass County queries with Bismarck and Mandan address points it does hold, at confidence 61–73; and enhanced-interface interpolated answers dropped the caller's house number. Measured read-only before deciding (Parts 1 and 1b): the existing pairwise qualification test and a Soundex-AND variant both failed as a membership test, and edit similarity alone at 0.75 after normalization separated in-area typos from out-of-area names (0.8% false accepts, 0–3.1% typo rejects). Before: `pytest` 594 passed, 9 skipped; `tests/regression/` 43/43. After: 638 passed, 9 skipped; 47/47 (four goldens reseeded after review, four cases added).
 
 ### Version 18 — December 2026
 
