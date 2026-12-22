@@ -27,9 +27,9 @@ uv venv                              # .venv on the Python in .python-version
 uv pip sync requirements.txt
 ```
 
-Activate it once per shell: `.venv\Scripts\Activate.ps1` (PowerShell),
-`source .venv/Scripts/activate` (Git Bash), or `source .venv/bin/activate`
-(macOS/Linux).
+Activate it once per shell: `source .venv/bin/activate` (macOS/Linux),
+`.venv\Scripts\Activate.ps1` (PowerShell), or `source .venv/Scripts/activate`
+(Git Bash).
 
 Deactivate any *other* project's venv first. `uv pip` installs into
 whichever venv is active (`VIRTUAL_ENV`) in preference to the `.venv` in the
@@ -39,7 +39,7 @@ removes the doubt.
 
 **Changing dependencies.** `requirements.in` lists the packages this service
 uses directly, and is the file to edit. `requirements.txt` is generated from it
-and pins every package, indirect ones included, for Windows and Linux alike;
+and pins every package, indirect ones included, for macOS, Linux and Windows alike;
 do not edit it by hand. After changing `requirements.in`:
 
 ```bash

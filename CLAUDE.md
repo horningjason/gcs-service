@@ -168,7 +168,7 @@ decision 107's whole premise is an LVF episode where the config read as
 CERT_REQUIRED while the service accepted anonymous clients, which an
 attribute-inspecting test would have passed throughout. Keep that discipline
 when adding cases. The gunicorn-marked cases skip on Windows (gunicorn needs
-`fcntl`/`os.fork`); they are not unverified, just unrunnable here.
+`fcntl`/`os.fork`) but run on the Mac and in Linux containers.
 
 `tests/regression/` is a separate, non-pytest golden-file suite. In-process,
 like lvf-service's own regression runner — no ASGI app, no TestClient, no
